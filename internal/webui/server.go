@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"log"
@@ -12,6 +13,8 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"skimmaster/internal/diagnostics"
+	"skimmaster/internal/schedule"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +29,8 @@ import (
 var files embed.FS
 
 type Server struct {
+	reference  diagnostics.Reference
+	peer       string
 	http       *http.Server
 	state      *StateStore
 	broker     Broker
@@ -34,6 +39,7 @@ type Server struct {
 	ping       time.Duration
 	pages      map[string]*template.Template
 	view       page
+	viewMu     sync.RWMutex
 }
 type page struct {
 	Title, Address, Frequency, Sideband, Streams string
@@ -91,7 +97,7 @@ func New(cfg config.Config) (*Server, error) {
 	if cfg.WebAuth && (user == "" || pass == "" || strings.Contains(user, ":")) {
 		return nil, fmt.Errorf("web_auth requires SKIMMASTER_WEB_USER (without colon) and SKIMMASTER_WEB_PASSWORD")
 	}
-	s := &Server{state: NewState(cfg), shutdownCh: make(chan struct{}), ping: 15 * time.Second, pages: map[string]*template.Template{}, view: display(cfg)}
+	s := &Server{peer: cfg.TimeReference, state: NewState(cfg), shutdownCh: make(chan struct{}), ping: 15 * time.Second, pages: map[string]*template.Template{}, view: display(cfg)}
 	mux := http.NewServeMux()
 	for _, name := range []string{"overview", "workers", "noise", "config"} {
 		t, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
@@ -103,6 +109,13 @@ func New(cfg config.Config) (*Server, error) {
 	}
 	mux.HandleFunc("GET /{$}", s.render("overview"))
 	mux.HandleFunc("GET /events", s.events)
+	for _, path := range []string{"/spots.csv", "/spots.json", "/spots.adi"} {
+		mux.HandleFunc("GET "+path, s.export)
+	}
+	mux.HandleFunc("GET /diag", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(s.state.Snapshot().Status)
+	})
 	for _, file := range []string{"style.css", "events.js"} {
 		mux.Handle("GET /assets/"+file, http.FileServerFS(files))
 	}
@@ -135,9 +148,11 @@ func New(cfg config.Config) (*Server, error) {
 }
 func (s *Server) render(name string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		s.viewMu.RLock()
 		v := s.view
 		v.Title = name
 		v.Snapshot = s.state.Snapshot()
+		s.viewMu.RUnlock()
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := s.pages[name].ExecuteTemplate(w, "layout.html", v); err != nil {
 			log.Printf("web template: %v", err)
@@ -215,6 +230,9 @@ func (s *Server) Shutdown() {
 func (s *Server) collect(ctx context.Context, c *spyclient.Client, m *worker.Manager, tap <-chan worker.Event) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	var monitor diagnostics.Monitor
+	streams := s.view.Streams
+	haveSample := false
 	poll := func() {
 		stats := make([]worker.Stats, 0, len(m.Workers))
 		for _, w := range m.Workers {
@@ -225,9 +243,36 @@ func (s *Server) collect(ctx context.Context, c *spyclient.Client, m *worker.Man
 		if m.SpotSink != nil {
 			conn.File, conn.Telnet, conn.SinkDrops = m.SpotSink.Stats()
 		}
+		conn.Health = monitor.Sample(time.Now(), conn.Streams, stats)
+		if offset := s.reference.Status(); offset != "" {
+			conn.Health.Clock = offset
+		}
+		conn.Cadence = "receiving"
+		if conn.State != "streaming" {
+			conn.Cadence = conn.State
+		} else if !haveSample {
+			conn.Cadence = "sampling"
+		} else {
+			var missing []string
+			for _, v := range []struct {
+				name string
+				hz   float64
+			}{{"IQ", conn.Health.IQHz}, {"AF", conn.Health.AFHz}, {"FFT", conn.Health.FFTHz}} {
+				if strings.Contains(streams, v.name) && v.hz == 0 {
+					missing = append(missing, v.name)
+				}
+			}
+			if len(missing) > 0 {
+				conn.Cadence = "no frames: " + strings.Join(missing, ", ")
+			}
+		}
+		haveSample = true
 		s.state.UpdateConnection(conn)
 		if s.broker.Count() > 0 {
 			snap := s.state.Snapshot()
+			if s.state.window > 0 {
+				s.broker.Publish(message("spots", snap.Spots))
+			}
 			s.broker.Publish(message("worker", snap.Workers))
 			s.broker.Publish(message("noise", snap.Noise))
 			s.broker.Publish(message("status", snap.Status))
@@ -242,7 +287,7 @@ func (s *Server) collect(ctx context.Context, c *spyclient.Client, m *worker.Man
 			return
 		case e := <-tap:
 			if e.Current() {
-				if row := s.state.ApplyEvent(e); row != nil && s.broker.Count() > 0 {
+				if row := s.state.ApplyEvent(e); row != nil && s.state.window == 0 && s.broker.Count() > 0 {
 					s.broker.Publish(message("spot", row))
 				}
 			}
@@ -254,6 +299,21 @@ func (s *Server) collect(ctx context.Context, c *spyclient.Client, m *worker.Man
 
 // Run binds before starting acquisition. Web and decoder shutdown proceed concurrently.
 func (s *Server) Run(parent context.Context, c *spyclient.Client, m *worker.Manager, acquire func(context.Context) error) error {
+	return s.Listen(parent, func(ctx context.Context) error {
+		return s.Observe(ctx, c, m, acquire)
+	})
+}
+func (s *Server) Observe(ctx context.Context, c *spyclient.Client, m *worker.Manager, acquire func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	tap := m.EnableTelemetry()
+	done := make(chan struct{})
+	go func() { defer close(done); s.collect(ctx, c, m, tap) }()
+	err := acquire(ctx)
+	cancel()
+	<-done
+	return err
+}
+func (s *Server) Listen(parent context.Context, acquire func(context.Context) error) error {
 	ln, err := net.Listen("tcp", s.http.Addr)
 	if err != nil {
 		return err
@@ -267,9 +327,8 @@ func (s *Server) Run(parent context.Context, c *spyclient.Client, m *worker.Mana
 	log.Printf("web console listening on %s", s.http.Addr)
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	tap := m.EnableTelemetry()
 	var wg sync.WaitGroup
-	wg.Go(func() { s.collect(ctx, c, m, tap) })
+	wg.Go(func() { s.reference.Run(ctx, s.peer) })
 	var serveErr error
 	wg.Go(func() { serveErr = s.http.Serve(ln); cancel() })
 	wg.Go(func() { <-ctx.Done(); s.Shutdown() })
@@ -284,3 +343,50 @@ func (s *Server) Run(parent context.Context, c *spyclient.Client, m *worker.Mana
 
 // Addr reports the bound listener address after acquisition starts.
 func (s *Server) Addr() string { return s.http.Addr }
+
+// Activate is called between joined collectors. Keep bounded spots across
+// targets and reset decoder-specific measurements at the tuning boundary.
+func (s *Server) Activate(cfg config.Config, d schedule.Decision) {
+	cfg.WebAddr = s.Addr()
+	view := display(cfg)
+	view.Settings = append(view.Settings, Row{"Spot deduplication", cfg.DedupWindow.String()}, Row{"Time reference", cfg.TimeReference})
+	for _, profile := range cfg.Profiles {
+		target, err := cfg.Target(profile.Name)
+		if err != nil {
+			continue
+		}
+		var ids []string
+		for _, decoder := range target.Decoders {
+			if decoder.Enabled {
+				ids = append(ids, decoder.ID)
+			}
+		}
+		view.Settings = append(view.Settings, Row{"Profile · " + profile.Name, fmt.Sprintf("%s · %d Hz %s · %s", target.Address, target.Frequency, target.Sideband, strings.Join(ids, ", "))})
+	}
+	for _, r := range cfg.Schedule {
+		days := strings.Join(r.Days, ", ")
+		if days == "" {
+			days = "Daily"
+		}
+		view.Settings = append(view.Settings, Row{"UTC · " + r.Profile, fmt.Sprintf("%s %s–%s", days, r.Start, r.End)})
+	}
+	fresh := NewState(cfg)
+	s.viewMu.Lock()
+	s.view = view
+	x := s.state
+	x.mu.Lock()
+	x.frequency, x.address, x.sideband = fresh.frequency, fresh.address, fresh.sideband
+	x.ids, x.dec = fresh.ids, fresh.dec
+	x.profile = d
+	x.transition = "active"
+	x.conn = ConnectionSnapshot{State: "connecting"}
+	x.mu.Unlock()
+	s.viewMu.Unlock()
+	s.broker.Publish(message("snapshot", x.Snapshot()))
+}
+func (s *Server) Switching() {
+	s.state.mu.Lock()
+	s.state.transition = "draining"
+	s.state.mu.Unlock()
+	s.broker.Publish(message("status", s.state.Snapshot().Status))
+}

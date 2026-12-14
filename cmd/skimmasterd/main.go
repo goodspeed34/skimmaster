@@ -12,6 +12,7 @@ import (
 	"skimmaster/internal/sinks"
 	"skimmaster/internal/tray"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,6 +27,10 @@ func main() {
 	path := flag.String("config", "config.json", "JSON configuration file")
 	addr := flag.String("web-addr", "", "override console IP:port (empty disables)")
 	showTray := flag.Bool("tray", false, "Windows notification icon")
+	manual := flag.String("profile", "", "pin one receiver profile or base")
+	check := flag.Bool("check", false, "validate configuration and inspect schedule without binding")
+	when := flag.String("at", "", "RFC3339 schedule preview time")
+	diag := flag.Bool("diag", false, "query running loopback daemon health")
 	flag.Parse()
 	cfg, err := config.Load(*path)
 	if err != nil {
@@ -38,11 +43,11 @@ func main() {
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	client, err := spyclient.New(cfg)
+	plan, err := cfg.Plan(*manual)
 	if err != nil {
 		log.Fatal(err)
 	}
-	m := worker.New(cfg, log.Default())
+	var active atomic.Pointer[spyclient.Client]
 	var ui *webui.Server
 	if cfg.WebAddr != "" {
 		ui, err = webui.New(cfg)
@@ -50,11 +55,23 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	if *check || *when != "" {
+		if err := inspect(cfg, plan, *when); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if *diag {
+		if err := liveDiag(cfg); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	reporters, e := sinks.New(cfg.Sinks)
 	if e != nil {
 		log.Fatal(e)
 	}
-	m.SpotSink = reporters
+
 	reporting, end := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { reporters.Run(reporting); close(done) }()
@@ -68,7 +85,13 @@ func main() {
 					url = "http://" + ui.Addr()
 				}
 			}
-			e := tray.Start(parent, url, func() string { return fmt.Sprintf("Spy Server %s\n%+v", client.State(), client.Stats()) }, stop)
+			e := tray.Start(parent, url, func() string {
+				client := active.Load()
+				if client == nil {
+					return "Switching profile"
+				}
+				return fmt.Sprintf("Spy Server %s\n%+v", client.State(), client.Stats())
+			}, stop)
 			if e != nil {
 				return e
 			}
@@ -76,12 +99,12 @@ func main() {
 				output = io.Discard
 			}
 		}
-		return serve(parent, client, m, output)
+		return scheduled(parent, cfg, plan, ui, reporters, &active, output)
 	}
 	if cfg.WebAddr == "" {
 		err = acquire(ctx)
 	} else {
-		err = ui.Run(ctx, client, m, acquire)
+		err = ui.Listen(ctx, acquire)
 	}
 	end()
 	<-done

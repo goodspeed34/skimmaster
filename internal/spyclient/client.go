@@ -43,6 +43,7 @@ type Client struct {
 	state            atomic.Int32
 	started          atomic.Bool
 	generation       uint64
+	sequence         *atomic.Uint64
 	scratch, discard []byte
 	dial             func(context.Context, string, string) (net.Conn, error)
 	jitter           func() float64
@@ -127,7 +128,11 @@ func (c *Client) session(ctx context.Context, conn net.Conn) (time.Duration, err
 	if err := c.handshake(conn, r); err != nil {
 		return 0, err
 	}
-	c.generation++
+	if c.sequence != nil {
+		c.generation = c.sequence.Add(1)
+	} else {
+		c.generation++
+	}
 	disconnected := make(chan struct{})
 	c.active.Store(&Connection{c.generation, disconnected})
 	defer func() { close(disconnected); c.active.Store(nil) }()
@@ -141,4 +146,13 @@ func (c *Client) session(ctx context.Context, conn net.Conn) (time.Duration, err
 			return time.Since(start), err
 		}
 	}
+}
+
+// NewWithSequence keeps generation IDs unique across scheduled clients.
+func NewWithSequence(cfg Config, seq *atomic.Uint64) (*Client, error) {
+	c, err := New(cfg)
+	if err == nil {
+		c.sequence = seq
+	}
+	return c, err
 }

@@ -1,0 +1,61 @@
+{
+  "address": "127.0.0.1:5555",
+  "frequency": 7100000,
+  "sideband": "LSB",
+  "dedup_window": "60s",
+  "decoders": [
+    {
+      "id": "cw",
+      "mode": "CW",
+      "enabled": true,
+      "command": "./mockdecoder",
+      "args": [
+        "-chunk=8192"
+      ]
+    },
+    {
+      "id": "ft8",
+      "mode": "FT8",
+      "enabled": false,
+      "command": "./mockdecoder",
+      "args": [
+        "-chunk=8192"
+      ]
+    }
+  ],
+  "profiles": [
+    {
+      "name": "day",
+      "address": "127.0.0.1:5556",
+      "frequency": 14074000,
+      "sideband": "USB",
+      "decoders": [
+        "ft8"
+      ]
+    },
+    {
+      "name": "weekend",
+      "frequency": 7030000,
+      "sideband": "USB",
+      "decoders": [
+        "cw"
+      ]
+    }
+  ],
+  "schedule": [
+    {
+      "profile": "day",
+      "start": "07:00",
+      "end": "18:00"
+    },
+    {
+      "profile": "weekend",
+      "days": [
+        "Fri",
+        "Sat"
+      ],
+      "start": "21:00",
+      "end": "02:00"
+    }
+  ]
+}

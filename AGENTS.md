@@ -68,3 +68,9 @@ Route IQ to CW and AF to concurrent FT8 and SSTV workers. Each worker drops its 
 - WSPR shares AF routing with FT8 and SSTV. External CLI adapters normalize stdout. Their diagnostics go to stderr. Never infer a station identity from SSTV pixels.
 - Only validated spots reach sinks. Each sink owns a 256-record drop-oldest queue. Each of at most 32 local Telnet clients has 32 pending lines. Keep network, disk and formatting work off worker publication. Count sink drops separately from telemetry and sample drops.
 - Keep tray code Windows-specific and core dependencies standard-library only. Require Linux and Windows native race runs plus Linux amd64/arm64, Windows amd64 and macOS arm64 CGO-disabled builds before tagging v0.1.0.
+
+## Slice 5 profiles, analysis and diagnostics
+- Schedule weekly half-open UTC windows. Base covers gaps. Profiles switch serially, after all previous frame consumers, workers and telemetry collectors join. Keep the shared generation counter monotonic and keep HTTP and sinks outside acquisition lifetimes.
+- Compute noise median, MAD and hysteresis from bounded copies off the sample path. Reset decoder history when changing targets. Keep raw decoder events unchanged.
+- Deduplication affects only the 200-row console/export ring. Never accumulate a separate unbounded key map. Scope groups to profile, callsign, mode and RF Hz. Apply the existing web auth middleware to every export and diagnostic endpoint.
+- Keep --check and --at free of network and process startup. --diag reads only the live loopback console. No clock probes unless the operator supplies a reference.

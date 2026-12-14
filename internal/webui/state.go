@@ -2,8 +2,12 @@ package webui
 
 import (
 	"fmt"
+	"skimmaster/internal/diagnostics"
+	"skimmaster/internal/noise"
+	"skimmaster/internal/schedule"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,15 +45,20 @@ type decoder struct {
 	samples                     ring[float64]
 }
 type StateStore struct {
-	mu        sync.RWMutex
-	start     time.Time
-	frequency string
-	ids       []string
-	dec       map[string]*decoder
-	spots     ring[Row]
-	conn      ConnectionSnapshot
+	mu                            sync.RWMutex
+	start                         time.Time
+	frequency                     string
+	ids                           []string
+	dec                           map[string]*decoder
+	spots                         ring[Spot]
+	profile                       schedule.Decision
+	address, sideband, transition string
+	window                        time.Duration
+	conn                          ConnectionSnapshot
 }
 type ConnectionSnapshot struct {
+	Cadence      string
+	Health       diagnostics.Health
 	State        string
 	Streams      spyclient.Stats
 	Drops        uint64
@@ -63,7 +72,7 @@ type Snapshot struct {
 }
 
 func NewState(cfg config.Config) *StateStore {
-	s := &StateStore{start: time.Now(), frequency: frequency(int64(cfg.Frequency)), dec: map[string]*decoder{}, spots: ring[Row]{data: make([]Row, 0, 200)}}
+	s := &StateStore{start: time.Now(), frequency: frequency(int64(cfg.Frequency)), dec: map[string]*decoder{}, profile: schedule.Decision{Profile: "base", Mode: "manual"}, address: cfg.Address, sideband: cfg.Sideband, window: cfg.DedupWindow.Duration, spots: ring[Spot]{data: make([]Spot, 0, 200)}}
 	for _, d := range cfg.Decoders {
 		s.ids = append(s.ids, d.ID)
 		state := "disabled"
@@ -100,9 +109,7 @@ func (s *StateStore) ApplyEvent(e worker.Event) Row {
 	utc := e.Timestamp.UTC().Format("15:04:05")
 	switch e.Type {
 	case "spot":
-		row := Row{utc, frequency(e.RF), d.mode, e.Callsign, number(e.SNR), number(e.WPM), e.DecoderID}
-		s.spots.push(row)
-		return row
+		return s.addSpot(e)
 	case "status":
 		if e.Message != nil {
 			d.message = *e.Message
@@ -132,7 +139,9 @@ func (s *StateStore) UpdateConnection(v ConnectionSnapshot) { s.mu.Lock(); s.con
 func str(v any) string                                      { return fmt.Sprint(v) }
 func (s *StateStore) Snapshot() Snapshot {
 	s.mu.RLock()
-	out := Snapshot{Spots: s.spots.recent(), Workers: []Row{}, Noise: []Row{}}
+	spots := s.spots.recent()
+	profile, freq, addr, side, stage := s.profile, s.frequency, s.address, s.sideband, s.transition
+	out := Snapshot{Spots: []Row{}, Workers: []Row{}, Noise: []Row{}}
 	c := s.conn
 	copies := make([]decoder, 0, len(s.ids))
 	for _, id := range s.ids {
@@ -141,15 +150,23 @@ func (s *StateStore) Snapshot() Snapshot {
 		copies = append(copies, d)
 	}
 	s.mu.RUnlock()
+	for _, p := range spots {
+		out.Spots = append(out.Spots, p.row())
+	}
+	var alerts []string
 	active := 0
 	for _, d := range copies {
 		w := d.stats
 		if w.State == "running" {
 			active++
 		}
-		out.Workers = append(out.Workers, Row{w.ID, d.mode, d.stream, w.State, str(w.PID), str(w.Generation), str(w.SessionID), fmt.Sprintf("%d/%d", w.Queued, w.Capacity), str(w.Received), str(w.Written), str(w.Dropped), str(w.Restarts), str(w.Timeouts), d.message, w.LastStderr})
+		out.Workers = append(out.Workers, Row{w.ID, d.mode, d.stream, w.State, str(w.PID), str(w.Generation), str(w.SessionID), fmt.Sprintf("%d/%d", w.Queued, w.Capacity), str(w.Received), str(w.Written), str(w.Dropped), str(w.Restarts), str(w.Timeouts), d.message, w.LastStderr, fmt.Sprintf("%.2f%%", diagnostics.Percent(w.Dropped, w.Received)), str(w.Valid), str(w.WrittenBytes)})
 		a := d.samples.data
-		row := Row{w.ID, d.mode, d.stream, s.frequency, "—", "—", "—", "—", str(len(a)), "Waiting"}
+		result := noise.Analyze(a)
+		if result.State == "spike" || result.State == "elevated" {
+			alerts = append(alerts, w.ID+" "+result.State)
+		}
+		row := Row{w.ID, d.mode, d.stream, freq, "—", "—", "—", "—", str(len(a)), "Waiting"}
 		if n := len(a); n > 0 {
 			row[4] = number(&a[0])
 			slices.Sort(a)
@@ -159,9 +176,28 @@ func (s *StateStore) Snapshot() Snapshot {
 			}
 			row[5], row[6], row[7], row[9] = number(&a[0]), number(&med), number(&a[n-1]), d.last
 		}
+		if result.State == "warming" {
+			row = append(row, "—", "—", "—", result.State)
+		} else {
+			row = append(row, fmt.Sprintf("%.1f", result.Baseline), fmt.Sprintf("%.1f", result.MAD), fmt.Sprintf("%+.1f", result.Delta), result.State)
+		}
 		out.Noise = append(out.Noise, row)
 	}
 	st := c.Streams
-	out.Status = map[string]string{"connection": c.State, "uptime": time.Since(s.start).Truncate(time.Second).String(), "active": str(active), "iq": str(st.IQ.Frames), "af": str(st.AF.Frames), "fft": str(st.FFT.Frames), "drops": str(st.IQ.Drops + st.AF.Drops + st.FFT.Drops), "ui": str(c.Drops), "clients": str(c.Clients), "file": c.File, "telnet": c.Telnet, "sink_drops": str(c.SinkDrops)}
+
+	if len(alerts) == 0 {
+		alerts = append(alerts, "None")
+	}
+	h := c.Health
+	out.Status = map[string]string{
+		"connection": c.State, "uptime": time.Since(s.start).Truncate(time.Second).String(), "active": str(active),
+		"iq": str(st.IQ.Frames), "af": str(st.AF.Frames), "fft": str(st.FFT.Frames),
+		"drops": str(st.IQ.Drops + st.AF.Drops + st.FFT.Drops), "ui": str(c.Drops), "clients": str(c.Clients),
+		"file": c.File, "telnet": c.Telnet, "sink_drops": str(c.SinkDrops),
+		"alerts": strings.Join(alerts, ", "), "profile": profile.Profile, "mode": profile.Mode, "next": profile.Upcoming(), "phase": stage,
+		"address": addr, "carrier": freq, "sideband": side, "clock": h.Clock,
+		"cadence": fmt.Sprintf("%.1f / %.1f / %.1f", h.IQHz, h.AFHz, h.FFTHz), "bps": str(h.BytesPerSecond), "ratio": fmt.Sprintf("%.2f%%", h.DropPercent),
+		"events": str(h.ValidEvents), "invalid": str(h.RejectedEvents), "utc": h.UTC.Format("15:04:05"), "config": "valid", "health": c.Cadence,
+	}
 	return out
 }

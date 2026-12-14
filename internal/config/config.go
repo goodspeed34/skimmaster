@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"skimmaster/internal/schedule"
 	"strconv"
 	"strings"
 	"time"
@@ -20,24 +21,28 @@ func (d *Duration) UnmarshalText(b []byte) error {
 }
 
 type Config struct {
-	Sinks          Sinks     `json:"sinks"`
-	WebAddr        string    `json:"web_addr"`
-	WebAuth        bool      `json:"web_auth"`
-	Decoders       []Decoder `json:"decoders"`
-	Address        string    `json:"address"`
-	Frequency      uint32    `json:"frequency"`
-	Streams        []string  `json:"streams"`
-	IQFormat       string    `json:"iq_format"`
-	AFFormat       string    `json:"af_format"`
-	AFRate         uint32    `json:"af_rate"`
-	Sideband       string    `json:"sideband"`
-	ConnectTimeout Duration  `json:"connect_timeout"`
-	ReadTimeout    Duration  `json:"read_timeout"`
-	InitialDelay   Duration  `json:"initial_delay"`
-	MaxDelay       Duration  `json:"max_delay"`
-	IQQueue        int       `json:"iq_queue"`
-	AFQueue        int       `json:"af_queue"`
-	FFTQueue       int       `json:"fft_queue"`
+	TimeReference  string          `json:"time_reference"`
+	Profiles       []Profile       `json:"profiles"`
+	Schedule       []schedule.Rule `json:"schedule"`
+	DedupWindow    Duration        `json:"dedup_window"`
+	Sinks          Sinks           `json:"sinks"`
+	WebAddr        string          `json:"web_addr"`
+	WebAuth        bool            `json:"web_auth"`
+	Decoders       []Decoder       `json:"decoders"`
+	Address        string          `json:"address"`
+	Frequency      uint32          `json:"frequency"`
+	Streams        []string        `json:"streams"`
+	IQFormat       string          `json:"iq_format"`
+	AFFormat       string          `json:"af_format"`
+	AFRate         uint32          `json:"af_rate"`
+	Sideband       string          `json:"sideband"`
+	ConnectTimeout Duration        `json:"connect_timeout"`
+	ReadTimeout    Duration        `json:"read_timeout"`
+	InitialDelay   Duration        `json:"initial_delay"`
+	MaxDelay       Duration        `json:"max_delay"`
+	IQQueue        int             `json:"iq_queue"`
+	AFQueue        int             `json:"af_queue"`
+	FFTQueue       int             `json:"fft_queue"`
 }
 
 func Default() Config {
@@ -70,7 +75,7 @@ func Load(path string) (Config, error) {
 	}
 	return c, c.Validate()
 }
-func (c Config) Validate() error {
+func (c Config) validateReceiver() error {
 	host, port, e := net.SplitHostPort(c.Address)
 	n, err := strconv.ParseUint(port, 10, 16)
 	if e != nil || host == "" || err != nil || n == 0 || strings.ContainsAny(host, " /\t\n\\") || (strings.Contains(host, ":") && net.ParseIP(host) == nil) {

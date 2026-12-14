@@ -106,3 +106,35 @@ Use the icon menu for Open Web Console, Status Summary and Quit. Double-click op
 ### Release checks
 
 The parity workflow recreates the sibling EasySpyServ checkout from the pinned upstream commit and shared patch. Run go vet ./..., go build ./cmd/skimmasterd and go test -race -count=5 ./... on Linux and Windows. Verify all four CGO-disabled builds and process-tree teardown before tagging v0.1.0.
+
+## Slice 5 — Receiver rotation, noise and exports
+
+Skim Master operates **one receiver target at a time**. [The weekly example](configs/schedule.example.json) uses the mock decoder from the setup above. Start two EasySpyServ instances on loopback ports 5555 and 5556 to exercise both targets. Change the profile addresses to your own receivers as needed.
+
+    ./skimmasterd -config configs/schedule.example.json --check
+    ./skimmasterd -config configs/schedule.example.json --at 2026-12-12T01:00:00Z
+    ./skimmasterd -config configs/schedule.example.json
+    ./skimmasterd -config configs/schedule.example.json --profile day
+
+The first two commands validate settings and print a JSON preview without opening listeners, connecting to receivers or launching decoders. The third runs automatically. The fourth pins the day profile until restart. Use `--profile base` to pin the original settings. On Windows use `.\skimmasterd.exe`. Validation checks config and web authentication requirements. It does not test radio reachability or decoder installation.
+
+### UTC schedule
+
+- Put named targets in `profiles`. Each inherits the base receiver address, frequency in Hz, sideband and decoder selection unless overridden. The optional `decoders` array lists exactly the decoder IDs to enable, including previously disabled definitions. An empty array disables all decoders.
+- Each schedule rule uses `profile`, `start` and `end` in 24-hour UTC HH:MM. Include the start minute and exclude the end. Leave out `days` for daily use or list three-letter weekdays. An overnight window belongs to its starting day. Overlaps, equal endpoints, duplicate names and unknown decoder IDs fail validation.
+- The base settings cover gaps. The daemon evaluates the clock once per second. At a switch it cancels the old stream, drains owned frames, joins decoder supervisors and starts a fresh connection. Expect a brief acquisition gap. HTTP, SSE and reporting sinks stay up. The new generation resets receiver, worker and noise statistics. The console keeps recent spots labeled by profile.
+- The schedule uses fixed UTC windows. Update times manually for seasonal changes to sunrise and sunset.
+
+### Noise and spot history
+
+Noise uses up to 120 readings per decoder. After eight prior samples, the baseline is their median. MAD is the median absolute deviation. A rise of at least 6 dB in one sample and at least the greater of 9 dB or six MADs above baseline triggers a spike. Smaller sustained deviations beyond 3 dB or three MADs trigger elevated or quiet states after three samples. Recovery also requires three samples. These are relative changes, not a diagnosis of interference or propagation.
+
+Set `dedup_window` to a duration such as `60s` (default zero, maximum 24h). The console groups repeated spots with the same profile, case-insensitive callsign, mode and exact RF Hz within that interval of the last hit. A hit updates the latest record and count. Only the most recent 200 groups are retained. Raw stdout, file logs and local cluster reports remain independent. Grouped views refresh once per second.
+
+Download the console snapshot at `/spots.json`, `/spots.csv` or `/spots.adi`. Filter by `callsign`, `mode`, `profile` or `limit` (1–200), for example `/spots.json?mode=FT8&profile=day&limit=25`. JSON and CSV include timestamps, Hz, profile, decoder, metrics and hit count. ADIF exports one record per displayed group with a valid callsign. These snapshots are best-effort UI history and require the web listener.
+
+### Live diagnostics
+
+Run `./skimmasterd --diag` with the same configuration and loopback address as the running daemon. For a remote deployment, request `/diag` through the authenticated TLS proxy. The overview rail reports per-stream frames/s, decoder input bytes/s, cumulative drop percentage, event counts, clock state and next transition. Workers shows per-decoder counts. Use `--check` for offline validation.
+
+Linux reports the kernel time synchronization flag. Other platforms report unknown until an optional `time_reference` is configured. To compare against a trusted local SNTP server, set this field to its literal IP and UDP port, for example `192.0.2.10:123` with the address replaced. With HTTP enabled the daemon samples that server once a minute, flags offsets of one second or more and never adjusts the clock. No reference server is contacted by default.

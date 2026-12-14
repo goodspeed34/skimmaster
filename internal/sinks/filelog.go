@@ -13,7 +13,12 @@ import (
 )
 
 func field(key, value string) string { return fmt.Sprintf("<%s:%d>%s", key, len(value), value) }
-func adif(e worker.Event) []byte {
+
+// ADIF returns one record, or nil for a non-exportable callsign.
+func ADIF(e worker.Event) []byte {
+	if !validCall(e.Callsign) {
+		return nil
+	}
 	t := e.Timestamp.UTC()
 	return []byte(field("CALL", strings.ToUpper(e.Callsign)) + field("MODE", e.Mode) + field("FREQ", fmt.Sprintf("%.6f", float64(e.RF)/1e6)) + field("QSO_DATE", t.Format("20060102")) + field("TIME_ON", t.Format("150405")) + "<EOR>\n")
 }
@@ -40,7 +45,7 @@ func (r *rotation) append(e worker.Event) error {
 		if !validCall(e.Callsign) {
 			return fmt.Errorf("invalid callsign")
 		}
-		data = adif(e)
+		data = ADIF(e)
 	}
 	day := e.Timestamp.UTC().Format("20060102")
 	path := r.base + "-" + day + "." + r.format

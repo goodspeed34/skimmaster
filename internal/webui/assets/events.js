@@ -18,6 +18,9 @@ function table(id, rows) {
     empty.cells[0].colSpan = 15;
     body.replaceChildren(empty);
   }
+  if (id === "noise") for (const tr of body.rows) {
+    if (tr.cells[13]) tr.cells[13].dataset.state = tr.cells[13].textContent;
+  }
   if (id === "workers") for (const tr of body.rows) {
     if (tr.cells[3]) tr.cells[3].dataset.state = tr.cells[3].textContent;
   }
@@ -25,6 +28,7 @@ function table(id, rows) {
 function statusUpdate(values) {
   for (const el of document.querySelectorAll("[data-stat]")) {
     el.textContent = values[el.dataset.stat];
+    if (el.dataset.stat === "alerts") el.dataset.state = el.textContent.includes("spike") ? "spike" : el.textContent === "None" ? "" : "elevated";
     if (el.dataset.stat === "connection") el.dataset.state = el.textContent;
   }
 }
@@ -47,3 +51,4 @@ listen("spot", values => {
 listen("worker", rows => table("workers", rows));
 listen("noise", rows => table("noise", rows));
 listen("status", statusUpdate);
+listen("spots", rows => table("spots", rows));
