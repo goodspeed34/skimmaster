@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
+	"skimmaster/internal/sinks"
+	"skimmaster/internal/tray"
 	"sync"
 	"syscall"
 	"time"
@@ -21,6 +25,7 @@ import (
 func main() {
 	path := flag.String("config", "config.json", "JSON configuration file")
 	addr := flag.String("web-addr", "", "override console IP:port (empty disables)")
+	showTray := flag.Bool("tray", false, "Windows notification icon")
 	flag.Parse()
 	cfg, err := config.Load(*path)
 	if err != nil {
@@ -38,16 +43,48 @@ func main() {
 		log.Fatal(err)
 	}
 	m := worker.New(cfg, log.Default())
-	acquire := func(parent context.Context) error { return serve(parent, client, m, os.Stdout) }
+	var ui *webui.Server
+	if cfg.WebAddr != "" {
+		ui, err = webui.New(cfg)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
+	reporters, e := sinks.New(cfg.Sinks)
+	if e != nil {
+		log.Fatal(e)
+	}
+	m.SpotSink = reporters
+	reporting, end := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { reporters.Run(reporting); close(done) }()
+	acquire := func(parent context.Context) error {
+		var output io.Writer = os.Stdout
+		if *showTray {
+			url := ""
+			if ui != nil {
+				host, _, _ := net.SplitHostPort(ui.Addr())
+				if net.ParseIP(host).IsLoopback() {
+					url = "http://" + ui.Addr()
+				}
+			}
+			e := tray.Start(parent, url, func() string { return fmt.Sprintf("Spy Server %s\n%+v", client.State(), client.Stats()) }, stop)
+			if e != nil {
+				return e
+			}
+			if _, e := os.Stdout.Stat(); e != nil {
+				output = io.Discard
+			}
+		}
+		return serve(parent, client, m, output)
+	}
 	if cfg.WebAddr == "" {
 		err = acquire(ctx)
 	} else {
-		var ui *webui.Server
-		ui, err = webui.New(cfg)
-		if err == nil {
-			err = ui.Run(ctx, client, m, acquire)
-		}
+		err = ui.Run(ctx, client, m, acquire)
 	}
+	end()
+	<-done
 	if err != nil {
 		log.Fatal(err)
 	}

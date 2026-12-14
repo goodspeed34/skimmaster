@@ -65,6 +65,7 @@ func arguments(args []string) string {
 func display(cfg config.Config) page {
 	v := page{Address: cfg.Address, Frequency: frequency(int64(cfg.Frequency)), Sideband: cfg.Sideband, Streams: strings.Join(cfg.Streams, " · ")}
 	v.Settings = []Row{{"Spy Server", cfg.Address}, {"Carrier", v.Frequency + " kHz"}, {"Sideband", cfg.Sideband}, {"Streams", v.Streams}, {"IQ / AF format", cfg.IQFormat + " / " + cfg.AFFormat}, {"Audio rate", str(cfg.AFRate) + " Hz"}, {"Queues · IQ / AF / FFT", fmt.Sprintf("%d / %d / %d", cfg.IQQueue, cfg.AFQueue, cfg.FFTQueue)}, {"Connect / read timeout", cfg.ConnectTimeout.String() + " / " + cfg.ReadTimeout.String()}, {"Reconnect range", cfg.InitialDelay.String() + " – " + cfg.MaxDelay.String()}, {"Web listener", cfg.WebAddr}, {"Basic authentication", str(cfg.WebAuth)}}
+	v.Settings = append(v.Settings, Row{"Spot file", cfg.Sinks.File}, Row{"Format", cfg.Sinks.Format}, Row{"Rotation bytes", str(cfg.Sinks.MaxBytes)}, Row{"Local cluster", cfg.Sinks.Telnet}, Row{"Station", cfg.Sinks.Station})
 	for _, d := range cfg.Decoders {
 		v.Decoders = append(v.Decoders, Row{d.ID, d.Mode, str(d.Enabled), d.Command, arguments(d.Args), str(d.QueueCapacity), d.WriteTimeout.String()})
 	}
@@ -220,7 +221,11 @@ func (s *Server) collect(ctx context.Context, c *spyclient.Client, m *worker.Man
 			stats = append(stats, w.Stats())
 		}
 		s.state.UpdateWorkers(stats)
-		s.state.UpdateConnection(ConnectionSnapshot{c.State().String(), c.Stats(), m.TelemetryDrops() + s.broker.drops.Load(), s.broker.Count()})
+		conn := ConnectionSnapshot{State: c.State().String(), Streams: c.Stats(), Drops: m.TelemetryDrops() + s.broker.drops.Load(), Clients: s.broker.Count(), File: "off", Telnet: "off"}
+		if m.SpotSink != nil {
+			conn.File, conn.Telnet, conn.SinkDrops = m.SpotSink.Stats()
+		}
+		s.state.UpdateConnection(conn)
 		if s.broker.Count() > 0 {
 			snap := s.state.Snapshot()
 			s.broker.Publish(message("worker", snap.Workers))

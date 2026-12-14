@@ -50,10 +50,12 @@ type StateStore struct {
 	conn      ConnectionSnapshot
 }
 type ConnectionSnapshot struct {
-	State   string
-	Streams spyclient.Stats
-	Drops   uint64
-	Clients int
+	State        string
+	Streams      spyclient.Stats
+	Drops        uint64
+	Clients      int
+	File, Telnet string
+	SinkDrops    uint64
 }
 type Snapshot struct {
 	Spots, Workers, Noise []Row
@@ -160,6 +162,6 @@ func (s *StateStore) Snapshot() Snapshot {
 		out.Noise = append(out.Noise, row)
 	}
 	st := c.Streams
-	out.Status = map[string]string{"connection": c.State, "uptime": time.Since(s.start).Truncate(time.Second).String(), "active": str(active), "iq": str(st.IQ.Frames), "af": str(st.AF.Frames), "fft": str(st.FFT.Frames), "drops": str(st.IQ.Drops + st.AF.Drops + st.FFT.Drops), "ui": str(c.Drops), "clients": str(c.Clients)}
+	out.Status = map[string]string{"connection": c.State, "uptime": time.Since(s.start).Truncate(time.Second).String(), "active": str(active), "iq": str(st.IQ.Frames), "af": str(st.AF.Frames), "fft": str(st.FFT.Frames), "drops": str(st.IQ.Drops + st.AF.Drops + st.FFT.Drops), "ui": str(c.Drops), "clients": str(c.Clients), "file": c.File, "telnet": c.Telnet, "sink_drops": str(c.SinkDrops)}
 	return out
 }

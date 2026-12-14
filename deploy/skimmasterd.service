@@ -1,0 +1,26 @@
+[Unit]
+Description=Skim Master receiver daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=skimmaster
+WorkingDirectory=/var/lib/skimmaster
+EnvironmentFile=-/etc/skimmaster/skimmaster.env
+ExecStart=/usr/local/bin/skimmasterd -config /etc/skimmaster/config.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+KillMode=mixed
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+UMask=0077
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

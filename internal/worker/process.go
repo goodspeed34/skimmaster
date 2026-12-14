@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -80,6 +82,12 @@ func (w *Worker) run(ctx context.Context) {
 // called once. os/exec pumps stdout/stderr concurrently into bounded readers.
 func (w *Worker) child(ctx context.Context, src router.Source, changed <-chan struct{}, q <-chan []byte) error {
 	cmd := exec.Command(w.cfg.Command, w.cfg.Args...)
+	for _, env := range os.Environ() {
+		key, _, _ := strings.Cut(env, "=")
+		if !strings.EqualFold(key, "SKIMMASTER_WEB_USER") && !strings.EqualFold(key, "SKIMMASTER_WEB_PASSWORD") {
+			cmd.Env = append(cmd.Env, env)
+		}
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -89,7 +97,8 @@ func (w *Worker) child(ctx context.Context, src router.Source, changed <-chan st
 	cmd.Stdout = out
 	cmd.Stderr = logs
 	cmd.WaitDelay = w.manager.grace
-	if err = cmd.Start(); err != nil {
+	group, err := startGroup(cmd)
+	if err != nil {
 		stdin.Close()
 		out.Close()
 		logs.Close()
@@ -141,17 +150,17 @@ func (w *Worker) child(ctx context.Context, src router.Source, changed <-chan st
 	w.mu.Unlock()
 	close(stop)
 	if !done {
-		if !force {
+		if group.terminate(force) {
 			select {
 			case err = <-exited:
 				done = true
 			case <-time.After(w.manager.grace):
 			}
 		}
-		if !done {
-			cmd.Process.Kill()
-			<-exited
-		}
+	}
+	group.kill()
+	if !done {
+		<-exited
 	}
 	wg.Wait()
 	w.mu.Lock()

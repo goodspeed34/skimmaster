@@ -20,6 +20,7 @@ func (d *Duration) UnmarshalText(b []byte) error {
 }
 
 type Config struct {
+	Sinks          Sinks     `json:"sinks"`
 	WebAddr        string    `json:"web_addr"`
 	WebAuth        bool      `json:"web_auth"`
 	Decoders       []Decoder `json:"decoders"`
@@ -41,6 +42,7 @@ type Config struct {
 
 func Default() Config {
 	return Config{
+		Sinks:     Sinks{Format: "ndjson", MaxBytes: 10485760},
 		WebAddr:   "127.0.0.1:8080",
 		Address:   "127.0.0.1:5555",
 		Frequency: 7100000, Streams: []string{"IQ", "AF", "FFT"},
@@ -106,6 +108,9 @@ func (c Config) Validate() error {
 	}
 	if c.InitialDelay.Duration <= 0 || c.MaxDelay.Duration < c.InitialDelay.Duration || c.MaxDelay.Duration > 24*time.Hour {
 		return fmt.Errorf("require 0 < initial_delay <= max_delay <= 24h")
+	}
+	if err := c.Sinks.Validate(); err != nil {
+		return err
 	}
 	return validateDecoders(c.Decoders, seen)
 }

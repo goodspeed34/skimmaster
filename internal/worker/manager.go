@@ -15,6 +15,10 @@ import (
 )
 
 type Manager struct {
+	SpotSink interface {
+		Offer(Event)
+		Stats() (string, string, uint64)
+	}
 	tap            chan Event
 	tapDrops       atomic.Uint64
 	Routes         router.Router
@@ -68,6 +72,9 @@ func (m *Manager) publish(e Event) {
 		return
 	}
 	e.owner.valid.Add(1)
+	if e.Type == "spot" && m.SpotSink != nil {
+		m.SpotSink.Offer(e)
+	}
 	if m.tap != nil {
 		select {
 		case m.tap <- e:

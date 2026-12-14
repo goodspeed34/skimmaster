@@ -41,7 +41,7 @@ func validateDecoders(ds []Decoder, streams map[string]bool) error {
 			return fmt.Errorf("empty or duplicate decoder ID %q", d.ID)
 		}
 		ids[d.ID] = true
-		if d.Mode != "CW" && d.Mode != "FT8" && d.Mode != "SSTV" {
+		if d.Mode != "CW" && d.Mode != "FT8" && d.Mode != "SSTV" && d.Mode != "WSPR" {
 			return fmt.Errorf("%s: unsupported mode %q", d.ID, d.Mode)
 		}
 		if strings.TrimSpace(d.Command) == "" || strings.ContainsRune(d.Command, 0) {

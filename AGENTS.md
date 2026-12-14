@@ -62,3 +62,9 @@ Route IQ to CW and AF to concurrent FT8 and SSTV workers. Each worker drops its 
 - Clear the ordinary write deadline at SSE entry. Set a fresh 2s deadline per write and flush, then clear it. Send 15s pings. Signal shutdownCh before HTTP shutdown, allow 400ms then force-close. HTTP must stop in under 500ms independently of decoder grace.
 - Validate literal listener IP and environment-only credentials before binding or acquiring samples. Require web_auth and a restricted TLS proxy for non-loopback deployment. Redact configuration by allowlist.
 - Verify go test -race -count=5 ./... and go test -race -count=20 ./internal/webui.
+
+## Slice 4 process groups, adapters and sinks
+- Start every managed child in a dedicated POSIX process group or a Windows kill-on-close Job Object before user code starts. Preserve the single Wait owner. Terminate the group on worker exit, timeout, source change and shutdown.
+- WSPR shares AF routing with FT8 and SSTV. External CLI adapters normalize stdout. Their diagnostics go to stderr. Never infer a station identity from SSTV pixels.
+- Only validated spots reach sinks. Each sink owns a 256-record drop-oldest queue. Each of at most 32 local Telnet clients has 32 pending lines. Keep network, disk and formatting work off worker publication. Count sink drops separately from telemetry and sample drops.
+- Keep tray code Windows-specific and core dependencies standard-library only. Require Linux and Windows native race runs plus Linux amd64/arm64, Windows amd64 and macOS arm64 CGO-disabled builds before tagging v0.1.0.

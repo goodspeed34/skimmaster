@@ -1,0 +1,64 @@
+{
+  "address": "127.0.0.1:5555",
+  "frequency": 14074000,
+  "streams": [
+    "IQ",
+    "AF",
+    "FFT"
+  ],
+  "sideband": "USB",
+  "af_rate": 12000,
+  "web_addr": "127.0.0.1:8080",
+  "web_auth": false,
+  "sinks": {
+    "file": "spots/received",
+    "format": "ndjson",
+    "max_bytes": 10485760,
+    "telnet": "",
+    "station": ""
+  },
+  "decoders": [
+    {
+      "id": "ft8-1",
+      "mode": "FT8",
+      "enabled": true,
+      "command": "skimadapter",
+      "args": [
+        "-mode",
+        "FT8"
+      ]
+    },
+    {
+      "id": "wspr-1",
+      "mode": "WSPR",
+      "enabled": false,
+      "command": "skimadapter",
+      "args": [
+        "-mode",
+        "WSPR"
+      ]
+    },
+    {
+      "id": "sstv-1",
+      "mode": "SSTV",
+      "enabled": false,
+      "command": "skimadapter",
+      "args": [
+        "-mode",
+        "SSTV"
+      ]
+    },
+    {
+      "id": "cw-1",
+      "mode": "CW",
+      "enabled": false,
+      "command": "skimadapter",
+      "args": [
+        "-mode",
+        "CW",
+        "-iq-rate",
+        "192000"
+      ]
+    }
+  ]
+}
