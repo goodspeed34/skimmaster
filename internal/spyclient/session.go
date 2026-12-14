@@ -35,11 +35,17 @@ func (c *Client) handshake(conn net.Conn, r *p.Reader) error {
 		return e
 	}
 	hz := c.cfg.Frequency
+	if c.channel != nil {
+		hz = c.channel.Center
+	}
 	if dev.Rate == 0 || hz < dev.Low || hz > dev.High || sync.Control > 1 || sync.IQLow > sync.IQHigh || sync.FFTLow > sync.FFTHigh {
 		return fmt.Errorf("invalid device or tuning limits for %d Hz: %+v %+v", hz, dev, sync)
 	}
 	if c.mask&p.IQ != 0 && dev.ForcedFormat != 0 && dev.ForcedFormat != p.I16 {
 		return fmt.Errorf("unsupported forced IQ format %d", dev.ForcedFormat)
+	}
+	if c.channel != nil {
+		return c.configure(send, r, dev, sync)
 	}
 	tune := func(key uint32) error {
 		if e := send(p.Set, key, hz); e != nil {
@@ -122,7 +128,14 @@ func (c *Client) dispatch(r *p.Reader) error {
 		}
 		switch h.Kind {
 		case p.Sync:
-			return p.DecodeStatus(c.scratch, new(p.ClientSync))
+			var v p.ClientSync
+			if err := p.DecodeStatus(c.scratch, &v); err != nil {
+				return err
+			}
+			if c.channel != nil && v.Center != c.channel.Center {
+				return fmt.Errorf("capture changed")
+			}
+			return nil
 		case p.Setting:
 			return p.DecodeStatus(c.scratch, new([2]uint32))
 		case p.Pong:

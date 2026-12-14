@@ -1,5 +1,44 @@
 # Skim Master
 
+## Slice 7 · Run a station
+
+Build skimmasterd and EasySpyServ from the paired checkouts. For a fresh clone use the EasySpyServ revision and patch in the parity workflow once. Applying the patch to an already modified checkout is unnecessary.
+
+```powershell
+go build ./cmd/skimmasterd
+$station = Join-Path $env:LOCALAPPDATA 'SkimMaster\Station'
+New-Item -ItemType Directory -Force "$station\bin"
+go build -o "$station\bin\easyspyserv.exe" easyspyserv/cmd/easyspyserv
+.\skimmasterd.exe --dir $station
+```
+
+On first launch open the loopback /setup URL printed in the terminal and enter the one-time setup token. Choose the tone source to start without hardware. Add decoder rows, preview coverage and save. Reload the console at the configured address after the setup listener closes. The default web listener is 127.0.0.1:8080. For terminal setup use `--dir $station --wizard`. Type SAVE to replace the entire configuration. An existing invalid configuration is preserved unless explicitly replaced. Protect this directory with a private Windows ACL.
+
+Subsequent launches need only --dir. The aliases --state-dir and --config-dir are equivalent. Relative binaries, recordings and sink paths resolve from that directory. --config retains legacy working-directory resolution. Use --check for an offline estimate, --diag for live measurements, and /channels for actual connection state. Keep credentials in environment variables. The directory lock permits one running owner. state.json records process lifecycle only.
+
+### 15 m RF64 playback
+
+[Recording example](configs/15m-recording.example.json) uses the SDR Console metadata center of 21,038,400 Hz at 96 kS/s. Its nominal interval is 20,990,400–21,086,400 Hz. Set receiver.file to the local recording path, or place it next to config.json. In a separate empty station directory build EasySpyServ as above, then run
+
+```powershell
+go build -o "$station\bin\mockdecoder.exe" ./testdata/mockdecoder
+Copy-Item configs/15m-recording.example.json "$station\config.json"
+.\skimmasterd.exe --dir $station --check
+.\skimmasterd.exe --dir $station
+```
+
+The recording loops. CW receives 80 kS/s IQ at 21.035 MHz. FT8 and FT4 receive separate 12 kS/s mono USB streams at 21.074 and 21.080 MHz. WSPR remains outside coverage. Mock decoders generate synthetic events even on live recordings. Replace each command with a compatible external decoder for real results. Do not report mock spots to external services. For an optional playback test set SKIM_TEST_RECORDING to an absolute path and run `go test -count=1 -run 'TestBandPlayback|TestStationDirectory' ./cmd/skimmasterd`.
+
+### Multi-channel operation
+
+A receiver object enables channel planning. Every decoder needs an input with type, frequency_hz, bandwidth_hz and sample_rate. AF also needs sideband. Use signed 16-bit raw samples. For IQ the sample rate determines the full DDC window and bandwidth_hz describes the usable portion. For USB request 300 through 300 + width Hz above the dial. LSB mirrors that interval below it. Only complete windows qualify. Exact requests share one TCP connection and independent worker queues. Reserve one of the 64 possible slots for FFT when enabled.
+
+Use frequency-only profiles with receiver mode. Legacy profile decoder lists still work without a receiver object. Schedule guards and --resume-schedule continue to apply. The setup schedule field accepts daily UTC windows separated by |, for example `day,14.1 MHz,07:00,18:00 | night,7.1 MHz,18:00,07:00`.
+
+Managed devices include tone, wav, rtl, rtl_tcp, hackrf and extio using device-default gain. Specify receiver.file for recordings, upstream for rtl_tcp, and dll and extio_host for ExtIO. Install required device tools separately. The supervisor generates a fresh credential on each launch. The data listener remains private to loopback.
+
+For external operation choose external, specify the data address and nominal center/rate, and clear control_addr for fixed coverage. To authorize retuning, set control_addr to the HTTPS control origin or a literal loopback IP:port and provide EASYSPYSERV_CONTROL_TOKEN to both processes. Retuning disconnects **all** existing SDR clients. Use a dedicated station receiver and one scheduling authority. WAV recordings remain fixed. See [the control API](../easyspyserv/docs/protocol.md).
+
 ## Slice 2 — Decoder pipeline
 
 Skim Master routes live Spy Server samples to independently supervised decoder processes.

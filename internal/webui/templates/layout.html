@@ -5,10 +5,10 @@
 <body><header><strong><span class="mark">▂▅█▅▂</span> SKIM MASTER</strong><span>Receiver Console</span><b class="badge" data-state="{{.Status.connection}}" data-stat="connection">{{.Status.connection}}</b></header>
 <div class="grid"><aside><section><h2>Navigation</h2><nav>
 <a href="/overview" {{if eq .Title "overview"}}aria-current="page"{{end}}>Overview</a>
-<a href="/workers" {{if eq .Title "workers"}}aria-current="page"{{end}}>Workers</a>
+<a href="/channels">Channels</a><a href="/workers" {{if eq .Title "workers"}}aria-current="page"{{end}}>Workers</a>
 <a href="/noise" {{if eq .Title "noise"}}aria-current="page"{{end}}>Noise</a>
 <a href="/config" {{if eq .Title "config"}}aria-current="page"{{end}}>Config</a></nav></section>
-<section><h2>Receiver</h2><dl class="receiver"><dt>Spy Server</dt><dd data-stat="address">{{.Address}}</dd><dt>Carrier · kHz</dt><dd data-stat="carrier">{{.Frequency}}</dd><dt>Sideband</dt><dd data-stat="sideband">{{.Sideband}}</dd><dt>Streams</dt><dd>{{.Streams}}</dd></dl></section></aside>
+<section><h2>Receiver</h2><dl class="receiver"><dt>Source</dt><dd data-stat="receiver">{{.Status.receiver}}</dd><dt>Channels</dt><dd data-stat="channels">{{.Status.channels}}</dd><dt>Spy Server</dt><dd data-stat="address">{{.Address}}</dd><dt>Carrier · kHz</dt><dd data-stat="carrier">{{.Frequency}}</dd><dt>Sideband</dt><dd data-stat="sideband">{{.Sideband}}</dd><dt>Streams</dt><dd>{{.Streams}}</dd></dl></section></aside>
 <main>{{template "content" .}}</main>
 <aside><section><h2>System status</h2><dl><dt>Uptime</dt><dd data-stat="uptime">{{.Status.uptime}}</dd><dt>Active workers</dt><dd data-stat="active">{{.Status.active}}</dd><dt>SSE clients</dt><dd data-stat="clients">{{.Status.clients}}</dd></dl></section>
 <section><h2>Schedule</h2><dl class="receiver"><dt>Profile</dt><dd data-stat="profile">{{.Status.profile}}</dd><dt>Control</dt><dd><span data-stat="mode">{{.Status.mode}}</span> · <span data-stat="phase">{{.Status.phase}}</span></dd><dt>Next switch</dt><dd data-stat="next">{{.Status.next}}</dd><dt>Scheduled</dt><dd data-stat="scheduled">{{.Status.scheduled}}</dd><dt>Override</dt><dd data-stat="override">{{.Status.override}}</dd><dt>Waiting for</dt><dd data-stat="guard">{{.Status.guard}}</dd><dt>Eligible UTC</dt><dd data-stat="eligible">{{.Status.eligible}}</dd><dt>Last change</dt><dd data-stat="last">{{.Status.last}}</dd><dt>Changes</dt><dd data-stat="transitions">{{.Status.transitions}}</dd></dl></section>

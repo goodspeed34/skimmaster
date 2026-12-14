@@ -36,7 +36,7 @@ function listen(name, fn) {
   source.addEventListener(name, event => fn(JSON.parse(event.data)));
 }
 listen("snapshot", s => {
-  table("spots", s.Spots);
+  table("spots", s.Spots);table("channels", s.Channels);
   table("workers", s.Workers);
   table("noise", s.Noise);
   statusUpdate(s.Status);
@@ -52,3 +52,4 @@ listen("worker", rows => table("workers", rows));
 listen("noise", rows => table("noise", rows));
 listen("status", statusUpdate);
 listen("spots", rows => table("spots", rows));
+listen("channels", rows => table("channels", rows));

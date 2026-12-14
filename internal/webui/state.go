@@ -39,12 +39,15 @@ func (r ring[T]) recent() []T {
 
 type Row []string
 type decoder struct {
+	coverage, requested, tuned  string
 	stats                       worker.Stats
 	mode, stream, message, last string
 	session                     uint64
 	samples                     ring[float64]
 }
 type StateStore struct {
+	channels                      []Row
+	receiver                      string
 	mu                            sync.RWMutex
 	start                         time.Time
 	frequency                     string
@@ -68,6 +71,7 @@ type ConnectionSnapshot struct {
 	SinkDrops    uint64
 }
 type Snapshot struct {
+	Channels              []Row
 	Spots, Workers, Noise []Row
 	Status                map[string]string
 }
@@ -81,6 +85,22 @@ func NewState(cfg config.Config) *StateStore {
 			state = "stopped"
 		}
 		s.dec[d.ID] = &decoder{stats: worker.Stats{ID: d.ID, State: state, Capacity: d.QueueCapacity}, mode: d.Mode, stream: d.Stream(), samples: ring[float64]{data: make([]float64, 0, 120)}}
+		if d.Input != nil {
+			x := s.dec[d.ID]
+			x.coverage = d.Eligibility
+			if x.coverage == "" {
+				x.coverage = "waiting for receiver"
+				if !d.Enabled {
+					x.coverage = "disabled"
+				}
+			}
+			x.requested = d.Name + " " + d.Input.String()
+			x.stream = d.Stream() + " " + d.Channel
+			x.tuned = frequency(int64(d.Input.Frequency))
+			if !d.Enabled {
+				x.stats.State = d.Eligibility
+			}
+		}
 	}
 	return s
 }
@@ -144,7 +164,8 @@ func (s *StateStore) Snapshot() Snapshot {
 	profile, freq, addr, side, stage := s.profile, s.frequency, s.address, s.sideband, s.transition
 	listener, auth, limits := s.listener, s.auth, s.limits
 	var dropped, events uint64
-	out := Snapshot{Spots: []Row{}, Workers: []Row{}, Noise: []Row{}}
+	receiver := s.receiver
+	out := Snapshot{Channels: s.channels, Spots: []Row{}, Workers: []Row{}, Noise: []Row{}}
 	c := s.conn
 	copies := make([]decoder, 0, len(s.ids))
 	for _, id := range s.ids {
@@ -165,13 +186,16 @@ func (s *StateStore) Snapshot() Snapshot {
 		if w.State == "running" {
 			active++
 		}
-		out.Workers = append(out.Workers, Row{w.ID, d.mode, d.stream, w.State, str(w.PID), str(w.Generation), str(w.SessionID), fmt.Sprintf("%d/%d", w.Queued, w.Capacity), str(w.Received), str(w.Written), str(w.Dropped), str(w.Restarts), str(w.Timeouts), d.message, w.LastStderr, fmt.Sprintf("%.2f%%", diagnostics.Percent(w.Dropped, w.Received)), str(w.Valid), str(w.WrittenBytes)})
+		out.Workers = append(out.Workers, Row{w.ID, d.mode, d.stream, w.State, str(w.PID), str(w.Generation), str(w.SessionID), fmt.Sprintf("%d/%d", w.Queued, w.Capacity), str(w.Received), str(w.Written), str(w.Dropped), str(w.Restarts), str(w.Timeouts), d.message, w.LastStderr, fmt.Sprintf("%.2f%%", diagnostics.Percent(w.Dropped, w.Received)), str(w.Valid), str(w.WrittenBytes), d.requested, d.coverage})
 		a := d.samples.data
 		result := noise.Analyze(a)
 		if result.State == "spike" || result.State == "elevated" {
 			alerts = append(alerts, w.ID+" "+result.State)
 		}
 		row := Row{w.ID, d.mode, d.stream, freq, "—", "—", "—", "—", str(len(a)), "Waiting"}
+		if d.tuned != "" {
+			row[3] = d.tuned
+		}
 		if n := len(a); n > 0 {
 			row[4] = number(&a[0])
 			slices.Sort(a)
@@ -205,7 +229,7 @@ func (s *StateStore) Snapshot() Snapshot {
 			stage = "connecting"
 		}
 	}
-	out.Status = map[string]string{
+	out.Status = map[string]string{"receiver": receiver, "channels": str(len(out.Channels)),
 		"listener": listener, "auth": auth, "limits": limits, "scheduled": profile.Scheduled, "override": profile.Override, "guard": profile.Guard, "eligible": eligible, "last": profile.Last, "transitions": str(profile.Transitions), "worker_drops": str(dropped), "event_drops": str(events), "tap": str(c.Tap),
 		"connection": c.State, "uptime": time.Since(s.start).Truncate(time.Second).String(), "active": str(active),
 		"iq": str(st.IQ.Frames), "af": str(st.AF.Frames), "fft": str(st.FFT.Frames),

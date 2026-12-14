@@ -73,6 +73,9 @@ func (c Config) Plan(manual string) (*schedule.Plan, error) {
 	return schedule.Compile(c.Schedule, names, manual)
 }
 func (c Config) Validate() error {
+	if err := c.station(); err != nil {
+		return err
+	}
 	for name, d := range map[string]Duration{"schedule_min_dwell": c.MinDwell, "schedule_cooldown": c.Cooldown} {
 		if d.Duration < 0 || d.Duration > 24*time.Hour {
 			return fmt.Errorf("%s must be between 0 and 24h", name)

@@ -84,7 +84,7 @@ func (w *Worker) child(ctx context.Context, src router.Source, changed <-chan st
 	cmd := exec.Command(w.cfg.Command, w.cfg.Args...)
 	for _, env := range os.Environ() {
 		key, _, _ := strings.Cut(env, "=")
-		if !strings.EqualFold(key, "SKIMMASTER_WEB_USER") && !strings.EqualFold(key, "SKIMMASTER_WEB_PASSWORD") {
+		if !strings.EqualFold(key, "EASYSPYSERV_CONTROL_TOKEN") && !strings.EqualFold(key, "SKIMMASTER_WEB_USER") && !strings.EqualFold(key, "SKIMMASTER_WEB_PASSWORD") {
 			cmd.Env = append(cmd.Env, env)
 		}
 	}

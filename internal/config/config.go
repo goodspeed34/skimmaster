@@ -20,7 +20,12 @@ func (d *Duration) UnmarshalText(b []byte) error {
 	return e
 }
 
+func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
+
 type Config struct {
+	Schema         int             `json:"schema,omitempty"`
+	Directory      string          `json:"-"`
+	Receiver       *Receiver       `json:"receiver,omitempty"`
 	TimeReference  string          `json:"time_reference"`
 	Profiles       []Profile       `json:"profiles"`
 	Schedule       []schedule.Rule `json:"schedule"`
@@ -74,6 +79,10 @@ func Load(path string) (Config, error) {
 	}
 	if ptr == nil || d.Decode(new(any)) != io.EOF {
 		return Config{}, fmt.Errorf("expected one configuration object")
+	}
+	if c.Receiver != nil {
+		c.Address = c.Receiver.Address
+		c.Frequency = c.Receiver.Frequency
 	}
 	return c, c.Validate()
 }

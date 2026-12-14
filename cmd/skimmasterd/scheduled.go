@@ -16,6 +16,7 @@ import (
 	"skimmaster/internal/schedule"
 	"skimmaster/internal/sinks"
 	"skimmaster/internal/spyclient"
+	"skimmaster/internal/spyproc"
 	"skimmaster/internal/webui"
 	"skimmaster/internal/worker"
 )
@@ -61,6 +62,13 @@ func scheduled(ctx context.Context, base config.Config, plan interface {
 	At(time.Time) schedule.Decision
 }, ui *webui.Server, reporters *sinks.Manager, active *atomic.Pointer[spyclient.Client], output io.Writer) error {
 	var sequence atomic.Uint64
+	var supervisor spyproc.Supervisor
+	if base.Receiver != nil && base.Receiver.Mode == "managed" {
+		life, stop := context.WithCancel(ctx)
+		joined := make(chan struct{})
+		go func() { defer close(joined); supervisor.Run(life, *base.Receiver) }()
+		defer func() { stop(); <-joined }()
+	}
 	activate, at := plan.At, plan.At
 	if p, ok := plan.(*schedule.Plan); ok {
 		ctl := schedule.NewController(p, base.MinDwell.Duration, base.Cooldown.Duration)
@@ -91,6 +99,9 @@ func scheduled(ctx context.Context, base config.Config, plan interface {
 		if err != nil {
 			return err
 		}
+		if target.Receiver != nil {
+			return station(parent, target, d, ui, reporters, output, &supervisor, &sequence, active)
+		}
 		c, err := spyclient.NewWithSequence(target, &sequence)
 		if err != nil {
 			return err
@@ -101,7 +112,7 @@ func scheduled(ctx context.Context, base config.Config, plan interface {
 		m.SpotSink = reporters
 		var ids []string
 		for _, v := range target.Decoders {
-			if v.Enabled {
+			if v.Enabled && (v.Input == nil || v.Input.Match(target.Frequency, target.Receiver.Rate) == "in range") {
 				ids = append(ids, v.ID)
 			}
 		}
@@ -133,11 +144,21 @@ func inspect(cfg config.Config, plan *schedule.Plan, when string) error {
 	}
 	enabled := []string{}
 	for _, v := range target.Decoders {
-		if v.Enabled {
+		if v.Enabled && (v.Input == nil || v.Input.Match(target.Frequency, target.Receiver.Rate) == "in range") {
 			enabled = append(enabled, v.ID)
 		}
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"config": "valid", "listener": webui.Readiness(cfg), "limits": webui.Limits(cfg), "min_dwell": cfg.MinDwell.String(), "cooldown": cfg.Cooldown.String(), "time_reference": cfg.TimeReference, "clock": "unmeasured", "cadence": "offline", "drops": "offline", "utc": now, "schedule": d, "receiver": target.Address, "frequency": target.Frequency, "sideband": target.Sideband, "decoders": enabled})
+	preview := map[string]string{}
+	if target.Receiver != nil {
+		for _, v := range target.Decoders {
+			state := v.Input.Match(target.Frequency, target.Receiver.Rate)
+			if !v.Enabled {
+				state = "disabled"
+			}
+			preview[v.ID] = state
+		}
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"estimated_coverage": preview, "config": "valid", "listener": webui.Readiness(cfg), "limits": webui.Limits(cfg), "min_dwell": cfg.MinDwell.String(), "cooldown": cfg.Cooldown.String(), "time_reference": cfg.TimeReference, "clock": "unmeasured", "cadence": "offline", "drops": "offline", "utc": now, "schedule": d, "receiver": target.Address, "frequency": target.Frequency, "sideband": target.Sideband, "decoders": enabled})
 }
 
 func liveDiag(cfg config.Config) error { return controlRequest(cfg, false) }

@@ -70,6 +70,9 @@ type Record struct {
 }
 
 type Event struct {
+	Instance           uint64 `json:"receiver_instance,omitempty"`
+	ReceiverGeneration uint64 `json:"receiver_generation,omitempty"`
+	Channel            string `json:"channel_id,omitempty"`
 	Record
 	DecoderID  string    `json:"decoder_id"`
 	Mode       string    `json:"mode"`
@@ -118,7 +121,7 @@ func (s session) decode(b []byte) (Event, error) {
 		return Event{}, err
 	}
 	w := s.w
-	e := Event{Record: v, DecoderID: w.cfg.ID, Mode: w.cfg.Mode, Generation: s.src.Generation, SessionID: s.id, Timestamp: time.Now().UTC(), owner: w}
+	e := Event{Instance: w.manager.Instance, ReceiverGeneration: w.manager.ReceiverGeneration, Channel: w.cfg.Channel, Record: v, DecoderID: w.cfg.ID, Mode: w.cfg.Mode, Generation: s.src.Generation, SessionID: s.id, Timestamp: time.Now().UTC(), owner: w}
 	if v.Type == "spot" {
 		if w.cfg.Mode == "CW" {
 			e.RF, err = router.IQHz(w.frequency, *v.Offset)

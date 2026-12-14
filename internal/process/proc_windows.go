@@ -1,6 +1,6 @@
 //go:build windows
 
-package worker
+package process
 
 import (
 	"os/exec"
@@ -10,19 +10,19 @@ import (
 
 var kernel = syscall.NewLazyDLL("kernel32.dll")
 
-type processGroup syscall.Handle
+type Group syscall.Handle
 
 // Start suspended so even a wrapper's first child belongs to the job.
-func startGroup(cmd *exec.Cmd) (processGroup, error) {
+func Start(cmd *exec.Cmd) (Group, error) {
 	job, _, err := kernel.NewProc("CreateJobObjectW").Call(0, 0)
 	if job == 0 {
 		return 0, err
 	}
-	group := processGroup(job)
+	group := Group(job)
 	ok := false
 	defer func() {
 		if !ok {
-			group.kill()
+			group.Kill()
 		}
 	}()
 	// JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectLimitFlags at offset 16.
@@ -81,5 +81,5 @@ func startGroup(cmd *exec.Cmd) (processGroup, error) {
 		return group, nil
 	}
 }
-func (g processGroup) terminate(force bool) bool { return !force }
-func (g processGroup) kill()                     { syscall.CloseHandle(syscall.Handle(g)) }
+func (g Group) Terminate(force bool) bool { return !force }
+func (g Group) Kill()                     { syscall.CloseHandle(syscall.Handle(g)) }

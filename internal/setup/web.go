@@ -1,0 +1,160 @@
+package setup
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	_ "embed"
+	"fmt"
+	"html/template"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed setup.html
+var page string
+
+type wizard struct {
+	mu sync.Mutex
+	Form
+	CSRF                string
+	ticket, cookie, dir string
+	Auth                bool
+	done                chan struct{}
+	saved               bool
+	tpl                 *template.Template
+}
+
+func newWizard(dir string) *wizard {
+	return &wizard{Form: NewForm(), CSRF: rand.Text(), ticket: rand.Text(), dir: dir, done: make(chan struct{}), tpl: template.Must(template.New("setup").Funcs(template.FuncMap{"inc": func(i int) int { return i + 1 }}).Parse(page))}
+}
+func same(a, b string) bool { return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+func (w *wizard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
+	h := out.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	host, _, _ := net.SplitHostPort(r.Host)
+	if !net.ParseIP(host).IsLoopback() && host != "localhost" {
+		http.Error(out, "loopback only", 403)
+		return
+	}
+	if r.URL.Path == "/" {
+		http.Redirect(out, r, "/setup", 303)
+		return
+	}
+	if r.URL.Path != "/setup" {
+		http.NotFound(out, r)
+		return
+	}
+	if r.Method == "POST" {
+		r.Body = http.MaxBytesReader(out, r.Body, 256<<10)
+		if r.Header.Get("Origin") != "http://"+r.Host || r.ParseForm() != nil || !same(w.CSRF, r.PostForm.Get("csrf")) {
+			http.Error(out, "invalid submission", 403)
+			return
+		}
+	} else if r.Method != "GET" {
+		http.Error(out, "method", 405)
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.saved {
+		http.Error(out, "initialized", 410)
+		return
+	}
+	cookie, e := r.Cookie("station_setup")
+	w.Auth = e == nil && same(w.cookie, cookie.Value)
+	if r.Method == "GET" {
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		w.tpl.Execute(out, w)
+		return
+	}
+	if !w.Auth {
+		if !same(w.ticket, r.PostForm.Get("ticket")) {
+			http.Error(out, "invalid setup token", 403)
+			return
+		}
+		w.ticket = ""
+		w.cookie = rand.Text()
+		http.SetCookie(out, &http.Cookie{Name: "station_setup", Value: w.cookie, Path: "/setup", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	} else {
+		fields := append([][]Field{w.Fields}, w.Rows...)
+		for i, row := range fields {
+			for j := range row {
+				row[j].Value = strings.TrimSpace(r.PostForm.Get(fmt.Sprintf("v%d_%d", i, j)))
+			}
+		}
+		action := r.PostForm.Get("action")
+		w.Message = ""
+		switch action {
+		case "add":
+			if len(w.Rows) < 128 {
+				w.add()
+			}
+		case "preview", "save":
+			c, err := w.build()
+			if err != nil {
+				w.Message = err.Error()
+			} else if action == "preview" {
+				w.Message = preview(c)
+			} else if err = Save(w.dir, c); err != nil {
+				w.Message = err.Error()
+			} else {
+				w.saved = true
+				http.Redirect(out, r, "/", 303)
+				close(w.done)
+				return
+			}
+		default:
+			op, index, _ := strings.Cut(action, "-")
+			j, err := strconv.Atoi(index)
+			if err == nil && j >= 0 && j < len(w.Rows) {
+				if op == "copy" && len(w.Rows) < 128 {
+					w.Rows = append(w.Rows, append([]Field(nil), w.Rows[j]...))
+				}
+				if op == "remove" {
+					w.Rows = append(w.Rows[:j], w.Rows[j+1:]...)
+				}
+			}
+		}
+	}
+	http.Redirect(out, r, "/setup", 303)
+}
+func Web(ctx context.Context, dir, addr string) error {
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
+	host, _, _ := net.SplitHostPort(addr)
+	if !net.ParseIP(host).IsLoopback() {
+		return fmt.Errorf("first-run setup requires a loopback address or --wizard")
+	}
+	l, e := net.Listen("tcp", addr)
+	if e != nil {
+		return e
+	}
+	w := newWizard(dir)
+	fmt.Fprintf(os.Stderr, "Setup http://%s/setup\nOne-time token %s\n", l.Addr(), w.ticket)
+	srv := http.Server{Handler: w, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(l) }()
+	select {
+	case <-ctx.Done():
+		srv.Close()
+		return ctx.Err()
+	case e := <-done:
+		return e
+	case <-w.done:
+	}
+	wait, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	if srv.Shutdown(wait) != nil {
+		srv.Close()
+	}
+	<-done
+	return nil
+}

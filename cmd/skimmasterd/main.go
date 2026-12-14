@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -9,6 +10,8 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"skimmaster/internal/setup"
 	"skimmaster/internal/sinks"
 	"skimmaster/internal/tray"
 	"sync"
@@ -17,6 +20,7 @@ import (
 	"time"
 
 	"skimmaster/internal/config"
+	"skimmaster/internal/receiver"
 	"skimmaster/internal/router"
 	"skimmaster/internal/spyclient"
 	"skimmaster/internal/webui"
@@ -24,6 +28,11 @@ import (
 )
 
 func main() {
+	var dir string
+	for _, name := range []string{"dir", "config-dir", "state-dir"} {
+		flag.StringVar(&dir, name, "", "station directory")
+	}
+	wizard := flag.Bool("wizard", false, "interactive station setup")
 	path := flag.String("config", "config.json", "JSON configuration file")
 	addr := flag.String("web-addr", "", "override console IP:port (empty disables)")
 	showTray := flag.Bool("tray", false, "Windows notification icon")
@@ -33,6 +42,46 @@ func main() {
 	resume := flag.Bool("resume-schedule", false, "clear running loopback daemon override")
 	diag := flag.Bool("diag", false, "query running loopback daemon health")
 	flag.Parse()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	online := !(*check || *when != "" || *diag || *resume)
+	explicit := false
+	flags := 0
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "config":
+			explicit = true
+		case "dir", "config-dir", "state-dir":
+			flags++
+		}
+	})
+	if flags > 1 || flags > 0 && (explicit || dir == "") || *wizard && (dir == "" || !online) {
+		log.Fatal("use one directory flag or --config. --wizard requires a directory and normal startup")
+	}
+	if dir != "" {
+		var err error
+		dir, err = filepath.Abs(dir)
+		if err != nil {
+			log.Fatal(err)
+		}
+		*path = filepath.Join(dir, "config.json")
+		if online {
+			lock, e := setup.Lock(dir)
+			if e != nil {
+				log.Fatal(e)
+			}
+			defer lock.Close()
+			_, e = os.Lstat(*path)
+			if *wizard {
+				e = setup.CLI(dir, os.Stdin, os.Stderr)
+			} else if errors.Is(e, os.ErrNotExist) {
+				e = setup.Web(ctx, dir, *addr)
+			}
+			if e != nil {
+				log.Fatal(e)
+			}
+		}
+	}
 	cfg, err := config.Load(*path)
 	if err != nil {
 		log.Fatalf("%s: %v", *path, err)
@@ -42,8 +91,14 @@ func main() {
 			cfg.WebAddr = *addr
 		}
 	})
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	if dir != "" {
+		setup.Resolve(dir, &cfg)
+	}
+	if r := cfg.Receiver; r != nil && r.Mode == "external" && r.Control != "" {
+		if _, err := receiver.New(r.Control, os.Getenv("EASYSPYSERV_CONTROL_TOKEN")); err != nil {
+			log.Fatal(err)
+		}
+	}
 	plan, err := cfg.Plan(*manual)
 	if err != nil {
 		log.Fatal(err)
@@ -73,6 +128,16 @@ func main() {
 			log.Fatal(err)
 		}
 		return
+	}
+	if dir != "" {
+		if err := setup.State(dir, "running"); err != nil {
+			log.Fatal(err)
+		}
+		defer func() {
+			if e := setup.State(dir, "stopped"); e != nil {
+				log.Print(e)
+			}
+		}()
 	}
 	reporters, e := sinks.New(cfg.Sinks)
 	if e != nil {

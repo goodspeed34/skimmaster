@@ -80,3 +80,10 @@ Route IQ to CW and AF to concurrent FT8 and SSTV workers. Each worker drops its 
 - Clear --profile with --resume-schedule or the protected /config POST form. Preserve GET-only access elsewhere, Basic Auth, CSRF and origin checks. Never persist a runtime override. Keep --check offline and --diag live.
 - Apply mode, callsign, profile, inclusive since UTC and limit before export. Limit each snapshot to 200 groups, 1 MiB encoded, 4096 query bytes and eight concurrent downloads. Release locks before encoding or writing.
 - Windows acceptance includes the full five-run race suite and twenty runs for webui, schedule and noise. Retain all CI targets. Before release run native Linux and macOS vet, five-run race suites and twenty TestProcessTree race runs. Verify descendant teardown on watchdog, profile replacement and shutdown.
+
+## Slice 7 station contract
+- Preserve legacy --config operation. Directory owners lock station.lock. Save schema 1 via synced temporary files and replacement. Never commit recordings, credentials or generated state.
+- Receiver profiles change frequency only. Build one immutable channel pool per capture epoch. Require complete input coverage. Keep RF math in router/freq.go, protocol identifiers in spyproto and DSP in EasySpyServ.
+- Consolidate identical requests. Preserve separate bounded worker queues and trusted receiver instance, capture generation, channel ID, connection generation and decoder session. Reject stale events.
+- Supervise managed children through internal/process. Keep tokens out of logs, decoder environments, arguments and JSON. Remote control requires authenticated TLS.
+- Verify real EasySpyServ marker playback, retuning, setup, child recovery and zero-allocation dispatch. SKIM_TEST_RECORDING is optional local test input only. Refresh the pinned EasySpyServ patch when changing the shared contract.

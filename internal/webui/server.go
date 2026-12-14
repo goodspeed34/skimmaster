@@ -104,7 +104,7 @@ func New(cfg config.Config) (*Server, error) {
 	}
 	s := &Server{token: rand.Text(), exports: make(chan struct{}, MaxExports), peer: cfg.TimeReference, state: NewState(cfg), shutdownCh: make(chan struct{}), ping: 15 * time.Second, pages: map[string]*template.Template{}, view: display(cfg)}
 	mux := http.NewServeMux()
-	for _, name := range []string{"overview", "workers", "noise", "config"} {
+	for _, name := range []string{"overview", "channels", "workers", "noise", "config"} {
 		t, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
@@ -121,7 +121,14 @@ func New(cfg config.Config) (*Server, error) {
 	mux.HandleFunc("POST /schedule/resume", s.scheduleAction)
 	mux.HandleFunc("GET /diag", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(s.state.Snapshot().Status)
+		snap := s.state.Snapshot()
+		for _, ch := range snap.Channels {
+			snap.Status["channel."+ch[0]] = strings.Join(ch[1:], " | ")
+		}
+		for _, worker := range snap.Workers {
+			snap.Status["worker."+worker[0]] = strings.Join([]string{worker[2], worker[3], worker[4], worker[5], worker[6], worker[len(worker)-1]}, " | ")
+		}
+		json.NewEncoder(w).Encode(snap.Status)
 	})
 	for _, file := range []string{"style.css", "events.js"} {
 		mux.Handle("GET /assets/"+file, http.FileServerFS(files))
@@ -235,11 +242,19 @@ func (s *Server) Shutdown() {
 	})
 }
 
-func (s *Server) collect(ctx context.Context, c *spyclient.Client, m *worker.Manager, tap <-chan worker.Event) {
+type Acquisition interface {
+	State() spyclient.State
+	Stats() spyclient.Stats
+}
+
+func (s *Server) collect(ctx context.Context, c Acquisition, m *worker.Manager, tap <-chan worker.Event) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var monitor diagnostics.Monitor
 	streams := s.view.Streams
+	if pool, ok := c.(interface{ Streams() string }); ok {
+		streams = pool.Streams()
+	}
 	haveSample := false
 	poll := func() {
 		stats := make([]worker.Stats, 0, len(m.Workers))
@@ -276,6 +291,9 @@ func (s *Server) collect(ctx context.Context, c *spyclient.Client, m *worker.Man
 		}
 		haveSample = true
 		s.state.UpdateConnection(conn)
+		if pool, ok := c.(interface{ Rows() [][]string }); ok {
+			s.UpdateChannels(pool.Rows())
+		}
 		if s.broker.Count() > 0 {
 			snap := s.state.Snapshot()
 			if s.state.window > 0 {
@@ -306,12 +324,12 @@ func (s *Server) collect(ctx context.Context, c *spyclient.Client, m *worker.Man
 }
 
 // Run binds before starting acquisition. Web and decoder shutdown proceed concurrently.
-func (s *Server) Run(parent context.Context, c *spyclient.Client, m *worker.Manager, acquire func(context.Context) error) error {
+func (s *Server) Run(parent context.Context, c Acquisition, m *worker.Manager, acquire func(context.Context) error) error {
 	return s.Listen(parent, func(ctx context.Context) error {
 		return s.Observe(ctx, c, m, acquire)
 	})
 }
-func (s *Server) Observe(ctx context.Context, c *spyclient.Client, m *worker.Manager, acquire func(context.Context) error) error {
+func (s *Server) Observe(ctx context.Context, c Acquisition, m *worker.Manager, acquire func(context.Context) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	tap := m.EnableTelemetry()
 	done := make(chan struct{})
@@ -357,6 +375,12 @@ func (s *Server) Addr() string { return s.http.Addr }
 func (s *Server) Activate(cfg config.Config, d schedule.Decision) {
 	cfg.WebAddr = s.Addr()
 	view := display(cfg)
+	if r := cfg.Receiver; r != nil {
+		view.Settings = append(view.Settings, Row{"Directory", cfg.Directory}, Row{"Receiver", fmt.Sprintf("%s · %s · %d clients", r.Mode, r.Device, r.Max)})
+		for _, d := range cfg.Decoders {
+			view.Settings = append(view.Settings, Row{d.ID + " " + d.Name, fmt.Sprint(d.Input)})
+		}
+	}
 	view.Settings = append(view.Settings, Row{"Dwell / cooldown", cfg.MinDwell.String() + " / " + cfg.Cooldown.String()}, Row{"Limits", Limits(cfg)})
 	view.Settings = append(view.Settings, Row{"Spot deduplication", cfg.DedupWindow.String()}, Row{"Time reference", cfg.TimeReference})
 	for _, profile := range cfg.Profiles {

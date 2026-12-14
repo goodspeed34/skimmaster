@@ -15,7 +15,9 @@ import (
 )
 
 type Manager struct {
-	SpotSink interface {
+	Instance           uint64
+	ReceiverGeneration uint64
+	SpotSink           interface {
 		Offer(Event)
 		Stats() (string, string, uint64)
 	}
@@ -36,11 +38,17 @@ func New(cfg config.Config, logger *log.Logger) *Manager {
 			continue
 		}
 		w := &Worker{manager: m, cfg: d, frequency: int64(cfg.Frequency), sideband: cfg.Sideband, queue: make(chan []byte, d.QueueCapacity), free: make(chan []byte, d.QueueCapacity+2), changed: make(chan struct{}), state: "stopped"}
+		key := d.Stream()
+		if d.Input != nil {
+			key = d.Channel
+			w.frequency = int64(d.Input.Frequency)
+			w.sideband = d.Input.Side
+		}
 		for range cap(w.free) {
 			w.free <- nil
 		}
 		m.Workers = append(m.Workers, w)
-		m.Routes[d.Stream()] = append(m.Routes[d.Stream()], w)
+		m.Routes[key] = append(m.Routes[key], w)
 	}
 	return m
 }

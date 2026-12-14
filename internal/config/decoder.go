@@ -3,18 +3,23 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"skimmaster/internal/coverage"
 	"strings"
 	"time"
 )
 
 type Decoder struct {
-	ID            string   `json:"id"`
-	Mode          string   `json:"mode"`
-	Enabled       bool     `json:"enabled"`
-	Command       string   `json:"command"`
-	Args          []string `json:"args"`
-	QueueCapacity int      `json:"queue_capacity"`
-	WriteTimeout  Duration `json:"write_timeout"`
+	Name          string          `json:"name,omitempty"`
+	Input         *coverage.Input `json:"input,omitempty"`
+	Channel       string          `json:"-"`
+	Eligibility   string          `json:"-"`
+	ID            string          `json:"id"`
+	Mode          string          `json:"mode"`
+	Enabled       bool            `json:"enabled"`
+	Command       string          `json:"command"`
+	Args          []string        `json:"args"`
+	QueueCapacity int             `json:"queue_capacity"`
+	WriteTimeout  Duration        `json:"write_timeout"`
 }
 
 func (d *Decoder) UnmarshalJSON(data []byte) error {
@@ -41,7 +46,7 @@ func validateDecoders(ds []Decoder, streams map[string]bool) error {
 			return fmt.Errorf("empty or duplicate decoder ID %q", d.ID)
 		}
 		ids[d.ID] = true
-		if d.Mode != "CW" && d.Mode != "FT8" && d.Mode != "SSTV" && d.Mode != "WSPR" {
+		if d.Mode != "FT4" && d.Mode != "CW" && d.Mode != "FT8" && d.Mode != "SSTV" && d.Mode != "WSPR" {
 			return fmt.Errorf("%s: unsupported mode %q", d.ID, d.Mode)
 		}
 		if strings.TrimSpace(d.Command) == "" || strings.ContainsRune(d.Command, 0) {

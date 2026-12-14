@@ -36,6 +36,8 @@ type Connection struct {
 func (c *Client) Connection() *Connection { return c.active.Load() }
 
 type Client struct {
+	channel          *Channel
+	connections      atomic.Uint64
 	active           atomic.Pointer[Connection]
 	cfg              Config
 	mask             uint32
@@ -134,6 +136,7 @@ func (c *Client) session(ctx context.Context, conn net.Conn) (time.Duration, err
 		c.generation++
 	}
 	disconnected := make(chan struct{})
+	c.connections.Add(1)
 	c.active.Store(&Connection{c.generation, disconnected})
 	defer func() { close(disconnected); c.active.Store(nil) }()
 	c.transition(Streaming)

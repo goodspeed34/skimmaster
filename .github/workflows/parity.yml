@@ -29,12 +29,13 @@ jobs:
         working-directory: skimmaster
         run: |
           git -C ../easyspyserv apply ../skimmaster/testdata/easyspyserv.patch
+          (cd ../easyspyserv && go vet ./... && go build ./cmd/easyspyserv && go test -race -count=5 ./... && go test -race -count=20 ./internal/control)
           go vet ./...
           go build ./cmd/...
           go test -race -count=5 ./...
-          go test -race -count=10 ./internal/router ./internal/worker ./internal/spyclient
-          go test -race -count=20 ./internal/webui ./internal/noise ./internal/schedule ./internal/diagnostics
-          go test -bench=. -benchmem ./internal/noise ./internal/sinks ./internal/webui ./internal/router ./internal/worker
+          go test -race -count=10 ./internal/router ./internal/worker ./internal/spyclient ./internal/channels ./internal/spyproc
+          go test -race -count=20 ./internal/webui ./internal/noise ./internal/schedule ./internal/diagnostics ./internal/coverage ./internal/setup
+          go test -bench=. -benchmem ./internal/channels ./internal/noise ./internal/sinks ./internal/webui ./internal/router ./internal/worker
       - name: Verify standalone builds
         if: runner.os == 'Linux'
         shell: bash
@@ -42,4 +43,5 @@ jobs:
         run: |
           for target in linux/amd64 linux/arm64 windows/amd64 darwin/arm64; do
             CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -o "$RUNNER_TEMP/$target/" ./cmd/...
+            (cd ../easyspyserv && CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -o "$RUNNER_TEMP/$target/" ./cmd/...)
           done

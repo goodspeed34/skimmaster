@@ -46,3 +46,21 @@ func AudioHz(carrier, tone int64, sideband string) (int64, error) {
 	}
 	return IQHz(carrier, tone)
 }
+
+type Window struct{ Low, High int64 }
+
+// Use twice-Hz endpoints so odd rates cannot round out of capture.
+func Capture(center, rate uint32) Window {
+	return Window{2*int64(center) - int64(rate), 2*int64(center) + int64(rate)}
+}
+func AudioWindow(hz, width uint32, side string) Window {
+	a, b := int64(300), int64(width)+300
+	if side == "LSB" {
+		a, b = -b, -a
+	}
+	return Window{2 * (int64(hz) + a), 2 * (int64(hz) + b)}
+}
+func (w Window) String() string {
+	return fmt.Sprintf("%.1f–%.1f Hz", float64(w.Low)/2, float64(w.High)/2)
+}
+func CarrierOffset(hz, center uint32) uint32 { return uint32(int64(hz) - int64(center)) }
