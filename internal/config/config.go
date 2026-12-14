@@ -24,6 +24,8 @@ type Config struct {
 	TimeReference  string          `json:"time_reference"`
 	Profiles       []Profile       `json:"profiles"`
 	Schedule       []schedule.Rule `json:"schedule"`
+	MinDwell       Duration        `json:"schedule_min_dwell"`
+	Cooldown       Duration        `json:"schedule_cooldown"`
 	DedupWindow    Duration        `json:"dedup_window"`
 	Sinks          Sinks           `json:"sinks"`
 	WebAddr        string          `json:"web_addr"`

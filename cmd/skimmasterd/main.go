@@ -30,6 +30,7 @@ func main() {
 	manual := flag.String("profile", "", "pin one receiver profile or base")
 	check := flag.Bool("check", false, "validate configuration and inspect schedule without binding")
 	when := flag.String("at", "", "RFC3339 schedule preview time")
+	resume := flag.Bool("resume-schedule", false, "clear running loopback daemon override")
 	diag := flag.Bool("diag", false, "query running loopback daemon health")
 	flag.Parse()
 	cfg, err := config.Load(*path)
@@ -57,6 +58,12 @@ func main() {
 	}
 	if *check || *when != "" {
 		if err := inspect(cfg, plan, *when); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if *resume {
+		if err := controlRequest(cfg, true); err != nil {
 			log.Fatal(err)
 		}
 		return

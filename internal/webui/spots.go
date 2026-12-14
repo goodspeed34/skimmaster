@@ -1,9 +1,11 @@
 package webui
 
 import (
+	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"skimmaster/internal/sinks"
 	"skimmaster/internal/worker"
 	"strconv"
@@ -63,40 +65,97 @@ func safeCSV(value string) string {
 	}
 	return value
 }
+
+const (
+	MaxRecords = 200
+	MaxBytes   = 1 << 20
+	MaxExports = 8
+	MaxQuery   = 4096
+)
+
 func (s *Server) export(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	limit := 200
-	if q.Has("limit") {
-		n, e := strconv.Atoi(q.Get("limit"))
-		if e != nil || n < 1 || n > 200 {
-			http.Error(w, "limit must be 1..200", 400)
+	select {
+	case s.exports <- struct{}{}:
+		defer func() { <-s.exports }()
+	default:
+		http.Error(w, "busy", 429)
+		return
+	}
+	bad := func() { http.Error(w, "invalid filter, use RFC3339 UTC and limit 1..200", 400) }
+	if len(r.URL.RawQuery) > MaxQuery {
+		bad()
+		return
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		bad()
+		return
+	}
+	for _, v := range q {
+		if len(v) != 1 {
+			bad()
 			return
 		}
-		limit = n
+	}
+	limit := MaxRecords
+	if q.Has("limit") {
+		limit, err = strconv.Atoi(q.Get("limit"))
+		if err != nil || limit < 1 || limit > MaxRecords {
+			bad()
+			return
+		}
+	}
+	var since time.Time
+	if raw := q.Get("since"); raw != "" {
+		since, err = time.Parse(time.RFC3339, raw)
+		_, offset := since.Zone()
+		if err != nil || offset != 0 {
+			bad()
+			return
+		}
 	}
 	s.state.mu.RLock()
 	all := s.state.spots.recent()
 	s.state.mu.RUnlock()
 	result := all[:0]
 	for _, p := range all {
-		if q.Get("mode") != "" && !strings.EqualFold(q.Get("mode"), p.Mode) || q.Get("callsign") != "" && !strings.EqualFold(q.Get("callsign"), p.Call) || q.Get("profile") != "" && q.Get("profile") != p.Profile {
+		if p.UTC.Before(since) || q.Get("mode") != "" && !strings.EqualFold(q.Get("mode"), p.Mode) || q.Get("callsign") != "" && !strings.EqualFold(q.Get("callsign"), p.Call) || q.Get("profile") != "" && q.Get("profile") != p.Profile {
 			continue
 		}
 		result = append(result, p)
-		if len(result) == limit {
-			break
-		}
 	}
-	switch r.URL.Path {
-	case "/spots.json":
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(result)
-	case "/spots.csv":
-		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		c := csv.NewWriter(w)
-		defer c.Flush()
-		c.Write([]string{"timestamp", "rf_hz", "mode", "callsign", "snr_db", "wpm", "decoder_id", "profile", "hits"})
-		for _, p := range result {
+	body, n, truncated := encodeSpots(r.URL.Path, result, limit, MaxBytes)
+	w.Header().Set("Content-Type", map[string]string{"/spots.json": "application/json", "/spots.csv": "text/csv; charset=utf-8", "/spots.adi": "application/octet-stream"}[r.URL.Path])
+	w.Header().Set("X-SkimMaster-Records", strconv.Itoa(n))
+	w.Header().Set("X-SkimMaster-Truncated", strconv.FormatBool(truncated))
+	w.Write(body)
+}
+func encodeSpots(path string, spots []Spot, limit, budget int) ([]byte, int, bool) {
+	var out, line bytes.Buffer
+	c := csv.NewWriter(&line)
+	reserve := 0
+	if path == "/spots.json" {
+		out.WriteByte('[')
+		reserve = 1
+	}
+	if path == "/spots.csv" {
+		out.WriteString("timestamp,rf_hz,mode,callsign,snr_db,wpm,decoder_id,profile,hits\n")
+	}
+	n := 0
+	truncated := false
+	for _, p := range spots {
+		line.Reset()
+		switch path {
+		case "/spots.json":
+			if n > 0 {
+				line.WriteByte(',')
+			}
+			data, err := json.Marshal(p)
+			if err != nil {
+				continue
+			}
+			line.Write(data)
+		case "/spots.csv":
 			cells := p.row()
 			cells[0] = p.UTC.Format(time.RFC3339Nano)
 			cells[1] = str(p.RF)
@@ -108,19 +167,24 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 					cells[i] = ""
 				}
 			}
-			if c.Write(cells) != nil {
-				return
-			}
-		}
-	case "/spots.adi":
-		w.Header().Set("Content-Type", "application/octet-stream")
-		for _, p := range result {
+			c.Write(cells)
+			c.Flush()
+		case "/spots.adi":
 			data := sinks.ADIF(worker.Event{Timestamp: p.UTC, RF: p.RF, Mode: p.Mode, Record: worker.Record{Callsign: p.Call}})
-			if len(data) > 0 {
-				if _, err := w.Write(data); err != nil {
-					return
-				}
+			if len(data) == 0 {
+				continue
 			}
+			line.Write(data)
 		}
+		if n >= limit || out.Len()+line.Len()+reserve > budget {
+			truncated = true
+			break
+		}
+		out.Write(line.Bytes())
+		n++
 	}
+	if reserve > 0 {
+		out.WriteByte(']')
+	}
+	return out.Bytes(), n, truncated
 }

@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
@@ -29,6 +30,9 @@ import (
 var files embed.FS
 
 type Server struct {
+	control    atomicControl
+	token      string
+	exports    chan struct{}
 	reference  diagnostics.Reference
 	peer       string
 	http       *http.Server
@@ -42,6 +46,7 @@ type Server struct {
 	viewMu     sync.RWMutex
 }
 type page struct {
+	Token                                        string
 	Title, Address, Frequency, Sideband, Streams string
 	Settings, Decoders                           []Row
 	Snapshot
@@ -97,7 +102,7 @@ func New(cfg config.Config) (*Server, error) {
 	if cfg.WebAuth && (user == "" || pass == "" || strings.Contains(user, ":")) {
 		return nil, fmt.Errorf("web_auth requires SKIMMASTER_WEB_USER (without colon) and SKIMMASTER_WEB_PASSWORD")
 	}
-	s := &Server{peer: cfg.TimeReference, state: NewState(cfg), shutdownCh: make(chan struct{}), ping: 15 * time.Second, pages: map[string]*template.Template{}, view: display(cfg)}
+	s := &Server{token: rand.Text(), exports: make(chan struct{}, MaxExports), peer: cfg.TimeReference, state: NewState(cfg), shutdownCh: make(chan struct{}), ping: 15 * time.Second, pages: map[string]*template.Template{}, view: display(cfg)}
 	mux := http.NewServeMux()
 	for _, name := range []string{"overview", "workers", "noise", "config"} {
 		t, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
@@ -112,6 +117,8 @@ func New(cfg config.Config) (*Server, error) {
 	for _, path := range []string{"/spots.csv", "/spots.json", "/spots.adi"} {
 		mux.HandleFunc("GET "+path, s.export)
 	}
+	mux.HandleFunc("GET /schedule/token", s.scheduleAction)
+	mux.HandleFunc("POST /schedule/resume", s.scheduleAction)
 	mux.HandleFunc("GET /diag", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(s.state.Snapshot().Status)
@@ -123,7 +130,7 @@ func New(cfg config.Config) (*Server, error) {
 	auth := cfg.WebAuth
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
@@ -136,7 +143,7 @@ func New(cfg config.Config) (*Server, error) {
 				return
 			}
 		}
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && !(r.Method == "POST" && r.URL.Path == "/schedule/resume") {
 			h.Set("Allow", "GET")
 			http.Error(w, "GET only", 405)
 			return
@@ -151,6 +158,7 @@ func (s *Server) render(name string) http.HandlerFunc {
 		s.viewMu.RLock()
 		v := s.view
 		v.Title = name
+		v.Token = s.token
 		v.Snapshot = s.state.Snapshot()
 		s.viewMu.RUnlock()
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -239,7 +247,7 @@ func (s *Server) collect(ctx context.Context, c *spyclient.Client, m *worker.Man
 			stats = append(stats, w.Stats())
 		}
 		s.state.UpdateWorkers(stats)
-		conn := ConnectionSnapshot{State: c.State().String(), Streams: c.Stats(), Drops: m.TelemetryDrops() + s.broker.drops.Load(), Clients: s.broker.Count(), File: "off", Telnet: "off"}
+		conn := ConnectionSnapshot{State: c.State().String(), Streams: c.Stats(), Tap: m.TelemetryDrops(), Drops: s.broker.drops.Load(), Clients: s.broker.Count(), File: "off", Telnet: "off"}
 		if m.SpotSink != nil {
 			conn.File, conn.Telnet, conn.SinkDrops = m.SpotSink.Stats()
 		}
@@ -349,6 +357,7 @@ func (s *Server) Addr() string { return s.http.Addr }
 func (s *Server) Activate(cfg config.Config, d schedule.Decision) {
 	cfg.WebAddr = s.Addr()
 	view := display(cfg)
+	view.Settings = append(view.Settings, Row{"Dwell / cooldown", cfg.MinDwell.String() + " / " + cfg.Cooldown.String()}, Row{"Limits", Limits(cfg)})
 	view.Settings = append(view.Settings, Row{"Spot deduplication", cfg.DedupWindow.String()}, Row{"Time reference", cfg.TimeReference})
 	for _, profile := range cfg.Profiles {
 		target, err := cfg.Target(profile.Name)
@@ -377,8 +386,16 @@ func (s *Server) Activate(cfg config.Config, d schedule.Decision) {
 	x.mu.Lock()
 	x.frequency, x.address, x.sideband = fresh.frequency, fresh.address, fresh.sideband
 	x.ids, x.dec = fresh.ids, fresh.dec
+	if ctl := s.control.Load(); ctl != nil {
+		now := ctl.At(time.Now())
+		now.Profile = d.Profile
+		d = now
+	}
 	x.profile = d
 	x.transition = "active"
+	x.listener = cfg.WebAddr
+	x.auth = str(cfg.WebAuth)
+	x.limits = Limits(cfg)
 	x.conn = ConnectionSnapshot{State: "connecting"}
 	x.mu.Unlock()
 	s.viewMu.Unlock()

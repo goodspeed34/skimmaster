@@ -74,3 +74,9 @@ Route IQ to CW and AF to concurrent FT8 and SSTV workers. Each worker drops its 
 - Compute noise median, MAD and hysteresis from bounded copies off the sample path. Reset decoder history when changing targets. Keep raw decoder events unchanged.
 - Deduplication affects only the 200-row console/export ring. Never accumulate a separate unbounded key map. Scope groups to profile, callsign, mode and RF Hz. Apply the existing web auth middleware to every export and diagnostic endpoint.
 - Keep --check and --at free of network and process startup. --diag reads only the live loopback console. No clock probes unless the operator supplies a reference.
+
+## Slice 6 guards and runtime control
+- Keep schedule_min_dwell and schedule_cooldown optional, zero by default and capped at 24h. Use monotonic elapsed time for guards and UTC for rules. Reevaluate after draining. Keep per-profile departure times bounded.
+- Clear --profile with --resume-schedule or the protected /config POST form. Preserve GET-only access elsewhere, Basic Auth, CSRF and origin checks. Never persist a runtime override. Keep --check offline and --diag live.
+- Apply mode, callsign, profile, inclusive since UTC and limit before export. Limit each snapshot to 200 groups, 1 MiB encoded, 4096 query bytes and eight concurrent downloads. Release locks before encoding or writing.
+- Windows acceptance includes the full five-run race suite and twenty runs for webui, schedule and noise. Retain all CI targets. Before release run native Linux and macOS vet, five-run race suites and twenty TestProcessTree race runs. Verify descendant teardown on watchdog, profile replacement and shutdown.

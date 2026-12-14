@@ -138,3 +138,28 @@ Download the console snapshot at `/spots.json`, `/spots.csv` or `/spots.adi`. Fi
 Run `./skimmasterd --diag` with the same configuration and loopback address as the running daemon. For a remote deployment, request `/diag` through the authenticated TLS proxy. The overview rail reports per-stream frames/s, decoder input bytes/s, cumulative drop percentage, event counts, clock state and next transition. Workers shows per-decoder counts. Use `--check` for offline validation.
 
 Linux reports the kernel time synchronization flag. Other platforms report unknown until an optional `time_reference` is configured. To compare against a trusted local SNTP server, set this field to its literal IP and UDP port, for example `192.0.2.10:123` with the address replaced. With HTTP enabled the daemon samples that server once a minute, flags offsets of one second or more and never adjusts the clock. No reference server is contacted by default.
+
+## Slice 6 · Schedule control and bounded downloads
+
+The schedule example keeps both guards at their default of zero. Set `schedule_min_dwell` to `"5m"` to hold the current receiver for at least five minutes. Set `schedule_cooldown` to `"10m"` to prevent returning to a departed profile for ten minutes. Both accept durations from zero through 24 hours. The longer remaining guard wins. Expired windows are skipped. History resets on restart.
+
+    .\skimmasterd.exe -config configs/schedule.example.json --check --profile day
+    .\skimmasterd.exe -config configs/schedule.example.json --profile day
+    .\skimmasterd.exe -config configs/schedule.example.json --diag
+    .\skimmasterd.exe -config configs/schedule.example.json --resume-schedule
+
+Run the last two commands from a second terminal. The CLI requires the same literal loopback address and credentials as the running console. When using a different port, supply the same --web-addr option. Alternatively use **Resume schedule** on /config. TLS proxies must preserve the public Host and Origin. The action clears only the current process override and respects both guards. With no rules it returns to base. With the listener disabled restart without --profile.
+
+The offline check validates the configured listener and authentication policy without testing port availability or measuring live health. Use /diag or --diag for observed cadence, clock state, pending guards and counters. Profile counters reset on receiver replacement. UI, reporting and transition counts span the daemon lifetime. Windows clock synchronization is unknown without a configured reference.
+
+Use the overview export form or combine mode, callsign, profile, limit and inclusive UTC since filters, for example `/spots.csv?mode=CW&since=2026-12-14T00:00:00Z`. The latest grouped observation determines eligibility. Downloads retain complete records within 200 groups and 1 MiB. Inspect X-SkimMaster-Records and X-SkimMaster-Truncated. Queries are limited to 4096 bytes with one value per filter. Eight concurrent downloads are allowed. Retry later on HTTP 429.
+
+### Pending native release checks
+
+Run these on both Linux and macOS before release. Cross-builds alone do not exercise process groups.
+
+    go vet ./...
+    go test -race -count=5 ./...
+    go test -race -count=20 -run '^TestProcessTree$' ./internal/worker
+
+Verify descendant termination during watchdog recovery, profile replacement and daemon shutdown on each host.

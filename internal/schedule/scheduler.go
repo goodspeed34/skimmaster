@@ -21,8 +21,12 @@ type Plan struct {
 	automatic bool
 }
 type Decision struct {
-	Profile, Mode, NextProfile string
-	Next                       time.Time
+	Profile, Mode, NextProfile       string
+	Next                             time.Time
+	Scheduled, Override, Guard, Last string
+	Eligible                         time.Time
+	Remaining                        string
+	Transitions                      uint64
 }
 
 func minutes(s string) (int, error) {

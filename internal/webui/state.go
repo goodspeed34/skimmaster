@@ -52,6 +52,7 @@ type StateStore struct {
 	dec                           map[string]*decoder
 	spots                         ring[Spot]
 	profile                       schedule.Decision
+	listener, auth, limits        string
 	address, sideband, transition string
 	window                        time.Duration
 	conn                          ConnectionSnapshot
@@ -61,7 +62,7 @@ type ConnectionSnapshot struct {
 	Health       diagnostics.Health
 	State        string
 	Streams      spyclient.Stats
-	Drops        uint64
+	Tap, Drops   uint64
 	Clients      int
 	File, Telnet string
 	SinkDrops    uint64
@@ -72,7 +73,7 @@ type Snapshot struct {
 }
 
 func NewState(cfg config.Config) *StateStore {
-	s := &StateStore{start: time.Now(), frequency: frequency(int64(cfg.Frequency)), dec: map[string]*decoder{}, profile: schedule.Decision{Profile: "base", Mode: "manual"}, address: cfg.Address, sideband: cfg.Sideband, window: cfg.DedupWindow.Duration, spots: ring[Spot]{data: make([]Spot, 0, 200)}}
+	s := &StateStore{start: time.Now(), frequency: frequency(int64(cfg.Frequency)), dec: map[string]*decoder{}, profile: schedule.Decision{Profile: "base", Mode: "manual"}, address: cfg.Address, sideband: cfg.Sideband, window: cfg.DedupWindow.Duration, spots: ring[Spot]{data: make([]Spot, 0, MaxRecords)}}
 	for _, d := range cfg.Decoders {
 		s.ids = append(s.ids, d.ID)
 		state := "disabled"
@@ -141,6 +142,8 @@ func (s *StateStore) Snapshot() Snapshot {
 	s.mu.RLock()
 	spots := s.spots.recent()
 	profile, freq, addr, side, stage := s.profile, s.frequency, s.address, s.sideband, s.transition
+	listener, auth, limits := s.listener, s.auth, s.limits
+	var dropped, events uint64
 	out := Snapshot{Spots: []Row{}, Workers: []Row{}, Noise: []Row{}}
 	c := s.conn
 	copies := make([]decoder, 0, len(s.ids))
@@ -157,6 +160,8 @@ func (s *StateStore) Snapshot() Snapshot {
 	active := 0
 	for _, d := range copies {
 		w := d.stats
+		dropped += w.Dropped
+		events += w.EventDrops
 		if w.State == "running" {
 			active++
 		}
@@ -189,7 +194,19 @@ func (s *StateStore) Snapshot() Snapshot {
 		alerts = append(alerts, "None")
 	}
 	h := c.Health
+	eligible := "—"
+	if profile.Guard != "" {
+		eligible = profile.Eligible.Format(time.RFC3339) + " (" + profile.Remaining + ")"
+	}
+	if stage != "draining" {
+		if profile.Guard != "" {
+			stage = "waiting"
+		} else if c.State != "streaming" {
+			stage = "connecting"
+		}
+	}
 	out.Status = map[string]string{
+		"listener": listener, "auth": auth, "limits": limits, "scheduled": profile.Scheduled, "override": profile.Override, "guard": profile.Guard, "eligible": eligible, "last": profile.Last, "transitions": str(profile.Transitions), "worker_drops": str(dropped), "event_drops": str(events), "tap": str(c.Tap),
 		"connection": c.State, "uptime": time.Since(s.start).Truncate(time.Second).String(), "active": str(active),
 		"iq": str(st.IQ.Frames), "af": str(st.AF.Frames), "fft": str(st.FFT.Frames),
 		"drops": str(st.IQ.Drops + st.AF.Drops + st.FFT.Drops), "ui": str(c.Drops), "clients": str(c.Clients),

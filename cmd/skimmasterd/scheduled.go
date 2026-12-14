@@ -22,9 +22,9 @@ import (
 
 // rotate serializes acquisition epochs. Never start a new client until the
 // preceding collector, child supervisors and frame consumers have returned.
-func rotate(ctx context.Context, at func(time.Time) schedule.Decision, interval time.Duration, drain func(), run func(context.Context, schedule.Decision) error) error {
+func rotate(ctx context.Context, activate, at func(time.Time) schedule.Decision, interval time.Duration, drain func(), run func(context.Context, schedule.Decision) error) error {
 	for ctx.Err() == nil {
-		d := at(time.Now())
+		d := activate(time.Now())
 		epoch, stop := context.WithCancel(ctx)
 		done := make(chan error, 1)
 		go func() { done <- run(epoch, d) }()
@@ -61,7 +61,28 @@ func scheduled(ctx context.Context, base config.Config, plan interface {
 	At(time.Time) schedule.Decision
 }, ui *webui.Server, reporters *sinks.Manager, active *atomic.Pointer[spyclient.Client], output io.Writer) error {
 	var sequence atomic.Uint64
-	return rotate(ctx, plan.At, time.Second, func() {
+	activate, at := plan.At, plan.At
+	if p, ok := plan.(*schedule.Plan); ok {
+		ctl := schedule.NewController(p, base.MinDwell.Duration, base.Cooldown.Duration)
+		if ui != nil {
+			ui.Control(ctl)
+		}
+		activate = ctl.Activate
+		var previous schedule.Decision
+		at = func(t time.Time) schedule.Decision {
+			d := ctl.At(t)
+			if previous.Guard != d.Guard || d.Guard != "" && previous.Scheduled != d.Scheduled {
+				log.Printf("schedule guard=%q scheduled=%s eligible=%v", d.Guard, d.Scheduled, d.Eligible)
+			}
+			previous = d
+			if ui != nil {
+				ui.Progress(d)
+			}
+			return d
+		}
+	}
+	var prior string
+	return rotate(ctx, activate, at, time.Second, func() {
 		if ui != nil {
 			ui.Switching()
 		}
@@ -78,6 +99,15 @@ func scheduled(ctx context.Context, base config.Config, plan interface {
 		defer active.Store(nil)
 		m := worker.New(target, log.Default())
 		m.SpotSink = reporters
+		var ids []string
+		for _, v := range target.Decoders {
+			if v.Enabled {
+				ids = append(ids, v.ID)
+			}
+		}
+		desc := fmt.Sprintf("%s %d Hz %s decoders=%v", d.Profile, target.Frequency, target.Sideband, ids)
+		log.Printf("receiver %q -> %q previous generation=%d next=%d", prior, desc, sequence.Load(), sequence.Load()+1)
+		prior = desc
 		log.Printf("schedule %s active=%q target=%s carrier=%d next=%s", d.Mode, d.Profile, target.Address, target.Frequency, d.Upcoming())
 		acquire := func(child context.Context) error { return serve(child, c, m, output) }
 		if ui == nil {
@@ -96,7 +126,7 @@ func inspect(cfg config.Config, plan *schedule.Plan, when string) error {
 		}
 		now = t.UTC()
 	}
-	d := plan.At(now)
+	d := schedule.NewController(plan, cfg.MinDwell.Duration, cfg.Cooldown.Duration).At(now)
 	target, e := cfg.Target(d.Profile)
 	if e != nil {
 		return e
@@ -107,13 +137,17 @@ func inspect(cfg config.Config, plan *schedule.Plan, when string) error {
 			enabled = append(enabled, v.ID)
 		}
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"config": "valid", "utc": now, "schedule": d, "receiver": target.Address, "frequency": target.Frequency, "sideband": target.Sideband, "decoders": enabled})
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"config": "valid", "listener": webui.Readiness(cfg), "limits": webui.Limits(cfg), "min_dwell": cfg.MinDwell.String(), "cooldown": cfg.Cooldown.String(), "time_reference": cfg.TimeReference, "clock": "unmeasured", "cadence": "offline", "drops": "offline", "utc": now, "schedule": d, "receiver": target.Address, "frequency": target.Frequency, "sideband": target.Sideband, "decoders": enabled})
 }
 
-func liveDiag(cfg config.Config) error {
+func liveDiag(cfg config.Config) error { return controlRequest(cfg, false) }
+func controlRequest(cfg config.Config, resume bool) error {
+	if cfg.WebAddr == "" {
+		return fmt.Errorf("web listener disabled, restart without --profile to clear override")
+	}
 	host, _, err := net.SplitHostPort(cfg.WebAddr)
 	if err != nil || !net.ParseIP(host).IsLoopback() {
-		return fmt.Errorf("--diag requires an enabled loopback listener, or use /diag through the authenticated proxy")
+		return fmt.Errorf("runtime control requires an enabled loopback listener, or use /diag through the authenticated proxy")
 	}
 	req, err := http.NewRequest("GET", "http://"+cfg.WebAddr+"/diag", nil)
 	if err != nil {
@@ -123,11 +157,33 @@ func liveDiag(cfg config.Config) error {
 		req.SetBasicAuth(os.Getenv("SKIMMASTER_WEB_USER"), os.Getenv("SKIMMASTER_WEB_PASSWORD"))
 	}
 	client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if resume {
+		req.URL.Path = "/schedule/token"
+		req.Header.Set("X-SkimMaster-CLI", "1")
+		token, e := client.Do(req)
+		if e != nil {
+			return e
+		}
+		body, e := io.ReadAll(io.LimitReader(token.Body, 128))
+		token.Body.Close()
+		if e != nil || token.StatusCode != 200 {
+			return fmt.Errorf("schedule token unavailable (%s)", token.Status)
+		}
+		req.URL.Path = "/schedule/resume"
+		req.Method = "POST"
+		req.Header.Set("X-CSRF-Token", string(body))
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
+	if resume {
+		if res.StatusCode != 204 {
+			return fmt.Errorf("resume: %s", res.Status)
+		}
+		return nil
+	}
 	if res.StatusCode != 200 {
 		return fmt.Errorf("diagnostics: %s", res.Status)
 	}

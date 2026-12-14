@@ -1,4 +1,6 @@
 {
+  "schedule_min_dwell": "0s",
+  "schedule_cooldown": "0s",
   "address": "127.0.0.1:5555",
   "frequency": 7100000,
   "sideband": "LSB",
