@@ -99,6 +99,7 @@ func (w *Worker) child(ctx context.Context, src router.Source, changed <-chan st
 	w.mu.Lock()
 	w.starts.Add(1)
 	if w.src.Generation == src.Generation && live(src) {
+		w.lastError = ""
 		w.id = s.id
 		w.pid = s.pid
 		w.state = "running"

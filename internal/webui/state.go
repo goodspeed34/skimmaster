@@ -1,0 +1,165 @@
+package webui
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"skimmaster/internal/config"
+	"skimmaster/internal/spyclient"
+	"skimmaster/internal/worker"
+)
+
+type ring[T any] struct {
+	data []T
+	next int
+}
+
+func (r *ring[T]) push(v T) {
+	if len(r.data) < cap(r.data) {
+		r.data = append(r.data, v)
+	} else {
+		r.data[r.next] = v
+	}
+	r.next = (r.next + 1) % cap(r.data)
+}
+func (r ring[T]) recent() []T {
+	x := make([]T, len(r.data))
+	for i := range x {
+		x[i] = r.data[(r.next+len(x)-1-i)%len(x)]
+	}
+	return x
+}
+
+type Row []string
+type decoder struct {
+	stats                       worker.Stats
+	mode, stream, message, last string
+	session                     uint64
+	samples                     ring[float64]
+}
+type StateStore struct {
+	mu        sync.RWMutex
+	start     time.Time
+	frequency string
+	ids       []string
+	dec       map[string]*decoder
+	spots     ring[Row]
+	conn      ConnectionSnapshot
+}
+type ConnectionSnapshot struct {
+	State   string
+	Streams spyclient.Stats
+	Drops   uint64
+	Clients int
+}
+type Snapshot struct {
+	Spots, Workers, Noise []Row
+	Status                map[string]string
+}
+
+func NewState(cfg config.Config) *StateStore {
+	s := &StateStore{start: time.Now(), frequency: frequency(int64(cfg.Frequency)), dec: map[string]*decoder{}, spots: ring[Row]{data: make([]Row, 0, 200)}}
+	for _, d := range cfg.Decoders {
+		s.ids = append(s.ids, d.ID)
+		state := "disabled"
+		if d.Enabled {
+			state = "stopped"
+		}
+		s.dec[d.ID] = &decoder{stats: worker.Stats{ID: d.ID, State: state, Capacity: d.QueueCapacity}, mode: d.Mode, stream: d.Stream(), samples: ring[float64]{data: make([]float64, 0, 120)}}
+	}
+	return s
+}
+func frequency(hz int64) string { return fmt.Sprintf("%.3f", float64(hz)/1000) }
+func number(v *float64) string {
+	if v == nil {
+		return "—"
+	}
+	return strconv.FormatFloat(*v, 'f', -1, 64)
+}
+func (d *decoder) advance(id uint64) {
+	if id > d.session {
+		d.session = id
+		d.message = ""
+	}
+}
+
+// ApplyEvent returns the new spot row, if any. No event owner is retained.
+func (s *StateStore) ApplyEvent(e worker.Event) Row {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.dec[e.DecoderID]
+	if d == nil || e.SessionID < d.session || e.Generation < d.stats.Generation {
+		return nil
+	}
+	d.advance(e.SessionID)
+	utc := e.Timestamp.UTC().Format("15:04:05")
+	switch e.Type {
+	case "spot":
+		row := Row{utc, frequency(e.RF), d.mode, e.Callsign, number(e.SNR), number(e.WPM), e.DecoderID}
+		s.spots.push(row)
+		return row
+	case "status":
+		if e.Message != nil {
+			d.message = *e.Message
+		}
+	case "noise":
+		if e.DB != nil {
+			d.samples.push(*e.DB)
+			d.last = utc
+		}
+	}
+	return nil
+}
+func (s *StateStore) UpdateWorkers(stats []worker.Stats) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, v := range stats {
+		if d := s.dec[v.ID]; d != nil {
+			d.advance(v.SessionID)
+			if v.SessionID == 0 {
+				d.message = ""
+			}
+			d.stats = v
+		}
+	}
+}
+func (s *StateStore) UpdateConnection(v ConnectionSnapshot) { s.mu.Lock(); s.conn = v; s.mu.Unlock() }
+func str(v any) string                                      { return fmt.Sprint(v) }
+func (s *StateStore) Snapshot() Snapshot {
+	s.mu.RLock()
+	out := Snapshot{Spots: s.spots.recent(), Workers: []Row{}, Noise: []Row{}}
+	c := s.conn
+	copies := make([]decoder, 0, len(s.ids))
+	for _, id := range s.ids {
+		d := *s.dec[id]
+		d.samples.data = d.samples.recent()
+		copies = append(copies, d)
+	}
+	s.mu.RUnlock()
+	active := 0
+	for _, d := range copies {
+		w := d.stats
+		if w.State == "running" {
+			active++
+		}
+		out.Workers = append(out.Workers, Row{w.ID, d.mode, d.stream, w.State, str(w.PID), str(w.Generation), str(w.SessionID), fmt.Sprintf("%d/%d", w.Queued, w.Capacity), str(w.Received), str(w.Written), str(w.Dropped), str(w.Restarts), str(w.Timeouts), d.message, w.LastStderr})
+		a := d.samples.data
+		row := Row{w.ID, d.mode, d.stream, s.frequency, "—", "—", "—", "—", str(len(a)), "Waiting"}
+		if n := len(a); n > 0 {
+			row[4] = number(&a[0])
+			slices.Sort(a)
+			med := a[n/2]
+			if n%2 == 0 {
+				med = med/2 + a[n/2-1]/2
+			}
+			row[5], row[6], row[7], row[9] = number(&a[0]), number(&med), number(&a[n-1]), d.last
+		}
+		out.Noise = append(out.Noise, row)
+	}
+	st := c.Streams
+	out.Status = map[string]string{"connection": c.State, "uptime": time.Since(s.start).Truncate(time.Second).String(), "active": str(active), "iq": str(st.IQ.Frames), "af": str(st.AF.Frames), "fft": str(st.FFT.Frames), "drops": str(st.IQ.Drops + st.AF.Drops + st.FFT.Drops), "ui": str(c.Drops), "clients": str(c.Clients)}
+	return out
+}

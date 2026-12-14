@@ -20,6 +20,8 @@ func (d *Duration) UnmarshalText(b []byte) error {
 }
 
 type Config struct {
+	WebAddr        string    `json:"web_addr"`
+	WebAuth        bool      `json:"web_auth"`
 	Decoders       []Decoder `json:"decoders"`
 	Address        string    `json:"address"`
 	Frequency      uint32    `json:"frequency"`
@@ -39,6 +41,7 @@ type Config struct {
 
 func Default() Config {
 	return Config{
+		WebAddr:   "127.0.0.1:8080",
 		Address:   "127.0.0.1:5555",
 		Frequency: 7100000, Streams: []string{"IQ", "AF", "FFT"},
 		IQFormat: "i16", AFFormat: "i16", AFRate: 12000, Sideband: "USB",

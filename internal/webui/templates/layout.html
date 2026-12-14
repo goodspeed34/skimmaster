@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skim Master · {{.Title}}</title><link rel="stylesheet" href="/assets/style.css">
+{{if ne .Title "config"}}<script defer src="/assets/events.js"></script>{{end}}</head>
+<body><header><strong><span class="mark">▂▅█▅▂</span> SKIM MASTER</strong><span>Receiver Console</span><b class="badge" data-state="{{.Status.connection}}" data-stat="connection">{{.Status.connection}}</b></header>
+<div class="grid"><aside><section><h2>Navigation</h2><nav>
+<a href="/overview" {{if eq .Title "overview"}}aria-current="page"{{end}}>Overview</a>
+<a href="/workers" {{if eq .Title "workers"}}aria-current="page"{{end}}>Workers</a>
+<a href="/noise" {{if eq .Title "noise"}}aria-current="page"{{end}}>Noise</a>
+<a href="/config" {{if eq .Title "config"}}aria-current="page"{{end}}>Config</a></nav></section>
+<section><h2>Receiver</h2><dl class="receiver"><dt>Spy Server</dt><dd>{{.Address}}</dd><dt>Carrier · kHz</dt><dd>{{.Frequency}}</dd><dt>Sideband</dt><dd>{{.Sideband}}</dd><dt>Streams</dt><dd>{{.Streams}}</dd></dl></section></aside>
+<main>{{template "content" .}}</main>
+<aside><section><h2>System status</h2><dl><dt>Uptime</dt><dd data-stat="uptime">{{.Status.uptime}}</dd><dt>Active workers</dt><dd data-stat="active">{{.Status.active}}</dd><dt>SSE clients</dt><dd data-stat="clients">{{.Status.clients}}</dd></dl></section>
+<section><h2>Stream counters</h2><dl><dt>IQ frames</dt><dd data-stat="iq">{{.Status.iq}}</dd><dt>AF frames</dt><dd data-stat="af">{{.Status.af}}</dd><dt>FFT frames</dt><dd data-stat="fft">{{.Status.fft}}</dd><dt>Frame drops</dt><dd data-stat="drops">{{.Status.drops}}</dd><dt>UI drops</dt><dd data-stat="ui">{{.Status.ui}}</dd></dl></section></aside></div>
+<footer>Skim Master · Receiver Console <span id="live">{{if eq .Title "config"}}Read-only configuration{{else}}Connecting to live updates…{{end}}</span>All times UTC</footer></body></html>
+{{define "rows"}}{{range .}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{else}}<tr class="empty"><td colspan="15">Waiting for data</td></tr>{{end}}{{end}}

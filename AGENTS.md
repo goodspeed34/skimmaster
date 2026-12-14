@@ -17,10 +17,10 @@
 - RF frequency conversion lives in one place (`internal/router/freq.go`).
 
 ## Frontend Constraints (I2P Router Console / 2010s Industrial UI)
-- Pure Go `net/http` + `html/template` + `//go:embed` in `internal/web/ui/`.
+- Pure Go `net/http` + `html/template` + `//go:embed` in `internal/webui/`.
 - Zero frontend build chain: NO Node.js, npm, Vite, React, Vue, Tailwind, or SPA routers.
-- SSR for layout, navigation, and POST-Redirect-GET config forms.
-- Single SSE endpoint (`/events`) for incremental spot `prepend` (capped row count) and throttled 2D Canvas spectrum (pause on `document.visibilitychange`).
+- SSR for layout, navigation, and read-only configuration (use POST-Redirect-GET for future edits).
+- Single SSE endpoint (`/events`) for incremental spot `prepend` (capped row count) and telemetry. Future 2D Canvas spectrum updates must be throttled (pause on `document.visibilitychange`).
 - Visual style: classic 3-column/left-sidebar router console, 1px crisp borders, 0-2px radius, compact 12-13px Tahoma/Microsoft YaHei + monospace tabular numbers. NO modern SaaS cards or drop shadows.
 
 ## Guardrails
@@ -54,3 +54,11 @@ Route IQ to CW and AF to concurrent FT8 and SSTV workers. Each worker drops its 
 - A new TCP generation invalidates child sessions, clears stale queues and starts fresh workers on first samples. Each child gets a daemon-wide monotonic session_id. Reject obsolete events on admission and publication.
 - Arm write_timeout (default 10s) only during stdin writes. A timeout terminates that child. Restart after unexpected exit with 250ms exponential backoff, 20% jitter, 30s cap and 10s healthy reset. Shutdown allows 2s for EOF before forced termination. Wait once per started child.
 - Mock fault flags include -exit-after, -exit-code, -malformed-every, -oversize-every, -trailing-every and -offset-hz. Fault records precede the normal event. Run go test -race -count=5 ./... for Slice 2 acceptance.
+
+## Slice 3 embedded console
+- Embed templates and static assets from internal/webui. Parse HTML once. Use textContent for decoder values, a single EventSource per live page and no external frontend dependencies.
+- Attach the 256-record drop-oldest telemetry tap before Manager.Run only when enabled. Keep stdout independent. Copy data into 200 spot and 120 per-decoder noise rings. Compute medians after unlocking. Optional spot metrics are snr_db and wpm. Capture the last 512-byte UTF-8-safe stderr preview before rate limiting.
+- Limit /events to 64 subscribers with 32 pending messages each. Publish without waiting, reconcile missed deltas with a snapshot, and remove subscribers under the broker lock before closing their channels. Make closure idempotent.
+- Clear the ordinary write deadline at SSE entry. Set a fresh 2s deadline per write and flush, then clear it. Send 15s pings. Signal shutdownCh before HTTP shutdown, allow 400ms then force-close. HTTP must stop in under 500ms independently of decoder grace.
+- Validate literal listener IP and environment-only credentials before binding or acquiring samples. Require web_auth and a restricted TLS proxy for non-loopback deployment. Redact configuration by allowlist.
+- Verify go test -race -count=5 ./... and go test -race -count=20 ./internal/webui.

@@ -1,0 +1,2 @@
+{{define "content"}}<section><h1>Configuration <small>Read only</small></h1><table class="settings"><tbody>{{template "rows" .Settings}}</tbody></table></section>
+<section><h2>Decoders</h2><div class="scroll"><table><thead><tr><th>ID</th><th>Mode</th><th>Enabled</th><th>Binary</th><th>Arguments</th><th>Queue</th><th>Watchdog</th></tr></thead><tbody>{{template "rows" .Decoders}}</tbody></table></div></section>{{end}}

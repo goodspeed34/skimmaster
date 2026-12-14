@@ -28,6 +28,7 @@ func lines(input io.Reader, visit func([]byte, bool)) error {
 		}
 		if !over {
 			if len(part) > cap(b)-len(b) {
+				b = append(b, part[:cap(b)-len(b)]...)
 				over = true
 			} else {
 				b = append(b, part...)
@@ -40,7 +41,7 @@ func lines(input io.Reader, visit func([]byte, bool)) error {
 			b = bytes.TrimSuffix(b, []byte{'\r'})
 		}
 		if over || len(b) > MaxNDJSONLineBytes {
-			visit(nil, true)
+			visit(b, true)
 		} else if len(bytes.TrimSpace(b)) != 0 {
 			visit(b, false)
 		}
@@ -56,6 +57,8 @@ func lines(input io.Reader, visit func([]byte, bool)) error {
 }
 
 type Record struct {
+	SNR      *float64 `json:"snr_db,omitempty"`
+	WPM      *float64 `json:"wpm,omitempty"`
 	Type     string   `json:"type"`
 	Callsign string   `json:"callsign,omitempty"`
 	Offset   *int64   `json:"offset_hz,omitempty"`
@@ -137,6 +140,18 @@ func (s session) read(input io.Reader, stderr bool) {
 	}
 	err := lines(input, func(b []byte, over bool) {
 		if stderr {
+			line := strings.ToValidUTF8(string(b[:min(len(b), 512)]), "�")
+			if len(line) > 512 {
+				line = line[:512]
+				for !utf8.ValidString(line) {
+					line = line[:len(line)-1]
+				}
+			}
+			s.w.mu.Lock()
+			if s.w.id == s.id {
+				s.w.lastError = line
+			}
+			s.w.mu.Unlock()
 			if over {
 				report("oversized stderr line")
 			} else {

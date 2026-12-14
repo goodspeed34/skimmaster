@@ -15,6 +15,8 @@ import (
 )
 
 type Manager struct {
+	tap            chan Event
+	tapDrops       atomic.Uint64
 	Routes         router.Router
 	Workers        []*Worker
 	events         chan Event
@@ -66,6 +68,18 @@ func (m *Manager) publish(e Event) {
 		return
 	}
 	e.owner.valid.Add(1)
+	if m.tap != nil {
+		select {
+		case m.tap <- e:
+		default:
+			select {
+			case <-m.tap:
+				m.tapDrops.Add(1)
+			default:
+			}
+			m.tap <- e
+		}
+	}
 	select {
 	case m.events <- e:
 		return
@@ -93,6 +107,7 @@ func (m *Manager) WriteEvents(out io.Writer) error {
 }
 
 type Worker struct {
+	lastError                                      string
 	manager                                        *Manager
 	cfg                                            config.Decoder
 	frequency                                      int64
@@ -111,6 +126,7 @@ type Worker struct {
 }
 
 type Stats struct {
+	LastStderr                                     string
 	ID, State                                      string
 	PID, Queued, Capacity                          int
 	Generation, SessionID                          uint64
@@ -123,7 +139,7 @@ func (w *Worker) Stats() Stats {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	starts := w.starts.Load()
-	return Stats{ID: w.cfg.ID, State: w.state, PID: w.pid, Queued: len(w.queue), Capacity: cap(w.queue), Generation: w.src.Generation, SessionID: w.id,
+	return Stats{LastStderr: w.lastError, ID: w.cfg.ID, State: w.state, PID: w.pid, Queued: len(w.queue), Capacity: cap(w.queue), Generation: w.src.Generation, SessionID: w.id,
 		Received: w.received.Load(), Written: w.written.Load(), Dropped: w.dropped.Load(), WrittenBytes: w.writtenBytes.Load(),
 		Starts: starts, Exits: w.exits.Load(), Restarts: max(1, starts) - 1, Timeouts: w.timeouts.Load(),
 		Valid: w.valid.Load(), Malformed: w.malformed.Load(), Oversized: w.oversized.Load(), Stale: w.stale.Load(), EventDrops: w.eventDrops.Load()}
@@ -189,3 +205,14 @@ func (w *Worker) Offer(src router.Source, data []byte) {
 		w.queue <- b
 	}
 }
+
+// EnableTelemetry installs an independent best-effort tap before Run.
+// The collector uses the daemon context for cancellation.
+func (m *Manager) EnableTelemetry() <-chan Event {
+	m.tap = make(chan Event, 256)
+	return m.tap
+}
+func (m *Manager) TelemetryDrops() uint64 { return m.tapDrops.Load() }
+
+// Current rechecks ownership on dequeue after a possible restart.
+func (e Event) Current() bool { return e.current() }

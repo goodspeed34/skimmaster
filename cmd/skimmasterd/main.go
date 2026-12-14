@@ -14,23 +14,41 @@ import (
 	"skimmaster/internal/config"
 	"skimmaster/internal/router"
 	"skimmaster/internal/spyclient"
+	"skimmaster/internal/webui"
 	"skimmaster/internal/worker"
 )
 
 func main() {
 	path := flag.String("config", "config.json", "JSON configuration file")
+	addr := flag.String("web-addr", "", "override console IP:port (empty disables)")
 	flag.Parse()
 	cfg, err := config.Load(*path)
 	if err != nil {
 		log.Fatalf("%s: %v", *path, err)
 	}
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "web-addr" {
+			cfg.WebAddr = *addr
+		}
+	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	client, err := spyclient.New(cfg)
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := serve(ctx, client, worker.New(cfg, log.Default()), os.Stdout); err != nil {
+	m := worker.New(cfg, log.Default())
+	acquire := func(parent context.Context) error { return serve(parent, client, m, os.Stdout) }
+	if cfg.WebAddr == "" {
+		err = acquire(ctx)
+	} else {
+		var ui *webui.Server
+		ui, err = webui.New(cfg)
+		if err == nil {
+			err = ui.Run(ctx, client, m, acquire)
+		}
+	}
+	if err != nil {
 		log.Fatal(err)
 	}
 }
