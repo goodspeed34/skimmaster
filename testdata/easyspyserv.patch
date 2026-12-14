@@ -1,0 +1,52 @@
+diff --git a/pkg/spyproto/spyproto.go b/pkg/spyproto/spyproto.go
+new file mode 100644
+index 0000000..c323f5f
+--- /dev/null
++++ b/pkg/spyproto/spyproto.go
+@@ -0,0 +1,46 @@
++// Package spyproto provides SpyServer v2 client framing and a synthetic peer.
++package spyproto
++
++import (
++	"easyspyserv/internal/server"
++	"encoding/binary"
++	"fmt"
++	"io"
++	"net"
++)
++
++// ServeTone runs one session with the built-in synthetic IQ source.
++func ServeTone(c net.Conn, hz uint32) error {
++	return (server.Config{Device: "tone", Rate: 192000, Frequency: hz}).Serve(c)
++}
++
++type Command struct {
++	ID   uint32
++	Body []uint32
++}
++
++func (c Command) Write(w io.Writer) error {
++	if len(c.Body) > 64 {
++		return fmt.Errorf("command exceeds 256 bytes")
++	}
++	return binary.Write(w, binary.LittleEndian, append([]uint32{c.ID, uint32(4 * len(c.Body))}, c.Body...))
++}
++
++type Header struct{ Version, Kind, Stream, Sequence, Length uint32 }
++type Frame struct {
++	Header
++	Payload []byte
++}
++
++func ReadFrame(r io.Reader, maxBytes uint32) (Frame, error) {
++	var f Frame
++	if err := binary.Read(r, binary.LittleEndian, &f.Header); err != nil {
++		return f, err
++	}
++	if f.Version>>24 != 2 || f.Length > maxBytes {
++		return f, fmt.Errorf("invalid frame header %+v", f.Header)
++	}
++	f.Payload = make([]byte, f.Length)
++	_, err := io.ReadFull(r, f.Payload)
++	return f, err
++}
