@@ -32,3 +32,10 @@
 - For a fresh sibling checkout of easyspyserv at 9044ae2, run `git -C ../easyspyserv apply "$PWD/testdata/easyspyserv.patch"` once to add pkg/spyproto. The local checkout already includes this change.
 - Use newFakeServer(t) in spyclient tests. Connect to s.addr and call s.disconnect() to force a reconnect.
 - Build ./testdata/mockdecoder explicitly. Flags are -chunk (bytes), -delay (Go duration before each read), and -stall-after (chunks before indefinite stall). Kill stalled children with a context deadline. The fixture cycles spot/status/noise and reports the first byte of each chunk for drop tests.
+
+## Slice 1 ownership and configuration
+- Start skimmasterd with -config config.json. Durations use Go duration strings. Each queue accepts 1 to 256 frames.
+- Run each spyclient.Client once. One consumer per stream owns every received *Frame until it calls Release exactly once. Do not access a released frame or its payload. Copy bytes before retaining them independently.
+- Each stream preallocates queue capacity plus two frame descriptors for the reader and consumer. Payload buffers grow on demand. A full queue drops its oldest frame. When every descriptor is held, the reader discards the incoming payload and counts the drop.
+- Generation increases after each successful handshake. Disconnect flushes queued frames. Only final shutdown closes the streams.
+- The patch in testdata targets EasySpyServ 9044ae2. For the earlier local 501dc8f checkout, remove the original patch with git apply -R using the patch from Skim Master 9a38851 before applying the current version, or start from 9044ae2.

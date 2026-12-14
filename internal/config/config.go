@@ -1,0 +1,107 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Duration struct{ time.Duration }
+
+func (d *Duration) UnmarshalText(b []byte) error {
+	v, e := time.ParseDuration(string(b))
+	d.Duration = v
+	return e
+}
+
+type Config struct {
+	Address        string   `json:"address"`
+	Frequency      uint32   `json:"frequency"`
+	Streams        []string `json:"streams"`
+	IQFormat       string   `json:"iq_format"`
+	AFFormat       string   `json:"af_format"`
+	AFRate         uint32   `json:"af_rate"`
+	Sideband       string   `json:"sideband"`
+	ConnectTimeout Duration `json:"connect_timeout"`
+	ReadTimeout    Duration `json:"read_timeout"`
+	InitialDelay   Duration `json:"initial_delay"`
+	MaxDelay       Duration `json:"max_delay"`
+	IQQueue        int      `json:"iq_queue"`
+	AFQueue        int      `json:"af_queue"`
+	FFTQueue       int      `json:"fft_queue"`
+}
+
+func Default() Config {
+	return Config{
+		Address:   "127.0.0.1:5555",
+		Frequency: 7100000, Streams: []string{"IQ", "AF", "FFT"},
+		IQFormat: "i16", AFFormat: "i16", AFRate: 12000, Sideband: "USB",
+		ConnectTimeout: Duration{5 * time.Second}, ReadTimeout: Duration{10 * time.Second},
+		InitialDelay: Duration{250 * time.Millisecond}, MaxDelay: Duration{30 * time.Second},
+		IQQueue: 32, AFQueue: 32, FFTQueue: 2,
+	}
+}
+func Load(path string) (Config, error) {
+	f, e := os.Open(path)
+	if e != nil {
+		return Config{}, e
+	}
+	defer f.Close()
+	d := json.NewDecoder(f)
+	d.DisallowUnknownFields()
+	c := Default()
+	ptr := &c
+	if e = d.Decode(&ptr); e != nil {
+		return Config{}, e
+	}
+	if ptr == nil || d.Decode(new(any)) != io.EOF {
+		return Config{}, fmt.Errorf("expected one configuration object")
+	}
+	return c, c.Validate()
+}
+func (c Config) Validate() error {
+	host, port, e := net.SplitHostPort(c.Address)
+	n, err := strconv.ParseUint(port, 10, 16)
+	if e != nil || host == "" || err != nil || n == 0 || strings.ContainsAny(host, " /\t\n\\") || (strings.Contains(host, ":") && net.ParseIP(host) == nil) {
+		return fmt.Errorf("invalid address %q: expected host:port", c.Address)
+	}
+	if c.Frequency == 0 {
+		return fmt.Errorf("frequency must be positive")
+	}
+	if c.IQFormat != "i16" || c.AFFormat != "i16" {
+		return fmt.Errorf("iq_format and af_format must be i16")
+	}
+	if c.AFRate < 8000 || c.AFRate > 48000 {
+		return fmt.Errorf("af_rate must be 8000..48000")
+	}
+	if c.Sideband != "USB" && c.Sideband != "LSB" {
+		return fmt.Errorf("sideband must be USB or LSB")
+	}
+	seen := map[string]bool{}
+	if len(c.Streams) == 0 {
+		return fmt.Errorf("streams cannot be empty")
+	}
+	for _, s := range c.Streams {
+		if seen[s] || (s != "IQ" && s != "AF" && s != "FFT") {
+			return fmt.Errorf("duplicate or unsupported stream %q", s)
+		}
+		seen[s] = true
+	}
+	for k, v := range map[string]int{"iq_queue": c.IQQueue, "af_queue": c.AFQueue, "fft_queue": c.FFTQueue} {
+		if v < 1 || v > 256 {
+			return fmt.Errorf("%s must be 1..256", k)
+		}
+	}
+	if c.ConnectTimeout.Duration <= 0 || c.ReadTimeout.Duration <= 0 {
+		return fmt.Errorf("connect_timeout and read_timeout must be positive")
+	}
+	if c.InitialDelay.Duration <= 0 || c.MaxDelay.Duration < c.InitialDelay.Duration || c.MaxDelay.Duration > 24*time.Hour {
+		return fmt.Errorf("require 0 < initial_delay <= max_delay <= 24h")
+	}
+	return nil
+}

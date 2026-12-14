@@ -1,0 +1,16 @@
+{
+  "address": "127.0.0.1:5555",
+  "frequency": 7100000,
+  "streams": ["IQ", "AF", "FFT"],
+  "iq_format": "i16",
+  "af_format": "i16",
+  "af_rate": 12000,
+  "sideband": "USB",
+  "connect_timeout": "5s",
+  "read_timeout": "10s",
+  "initial_delay": "250ms",
+  "max_delay": "30s",
+  "iq_queue": 32,
+  "af_queue": 32,
+  "fft_queue": 2
+}
