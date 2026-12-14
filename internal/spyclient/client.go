@@ -28,7 +28,15 @@ func (s State) String() string {
 	return [...]string{"disconnected", "connecting", "handshaking", "streaming", "backoff", "stopped"}[s]
 }
 
+type Connection struct {
+	Generation uint64
+	Done       <-chan struct{}
+}
+
+func (c *Client) Connection() *Connection { return c.active.Load() }
+
 type Client struct {
+	active           atomic.Pointer[Connection]
 	cfg              Config
 	mask             uint32
 	iq, af, fft      *queue
@@ -120,6 +128,9 @@ func (c *Client) session(ctx context.Context, conn net.Conn) (time.Duration, err
 		return 0, err
 	}
 	c.generation++
+	disconnected := make(chan struct{})
+	c.active.Store(&Connection{c.generation, disconnected})
+	defer func() { close(disconnected); c.active.Store(nil) }()
 	c.transition(Streaming)
 	start := time.Now()
 	for {

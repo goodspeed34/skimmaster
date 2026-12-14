@@ -39,3 +39,18 @@
 - Each stream preallocates queue capacity plus two frame descriptors for the reader and consumer. Payload buffers grow on demand. A full queue drops its oldest frame. When every descriptor is held, the reader discards the incoming payload and counts the drop.
 - Generation increases after each successful handshake. Disconnect flushes queued frames. Only final shutdown closes the streams.
 - The patch in testdata targets EasySpyServ 9044ae2. For the earlier local 501dc8f checkout, remove the original patch with git apply -R using the patch from Skim Master 9a38851 before applying the current version, or start from 9044ae2.
+
+## Slice 2 routing and decoder contract
+
+Route IQ to CW and AF to concurrent FT8 and SSTV workers. Each worker drops its oldest queued samples when full and restarts independently if a stdin write stalls. Reserve daemon stdout for NDJSON events and stderr for logs.
+
+- Decoder definitions use unique id, mode (CW, FT8, SSTV), enabled, command and args. Launch directly without a shell. Enabled CW requires IQ, FT8 and SSTV require AF. No decoders are enabled in config.json.
+- For a local example build with go build -o ./mockdecoder ./testdata/mockdecoder (use mockdecoder.exe on Windows), then run skimmasterd -config config.mock.json against EasySpyServ. All example commands are relative to the launch directory.
+- One dispatch loop per source releases each Spy Server frame exactly once after synchronous fan-out, including stale, unsupported and unused frames. Sinks copy bytes before returning. CW gets interleaved I16 IQ, audio modes get mono I16 PCM. Samples are raw little-endian bytes without framing.
+- Each worker owns queue_capacity (default 16, range 1..256) plus two reusable buffers. Evict oldest on saturation. Return buffers on eviction, completed or failed write, invalidation and shutdown. Never retain a source frame in a worker.
+- RF math belongs in internal/router/freq.go. References and results must be 1..4294967295 Hz inclusive. Zero and negative references are invalid. Hardware limits may be narrower. IQ adds signed offset_hz to negotiated center. AF adds a nonnegative tone to carrier for USB and subtracts it for LSB. Zero offset is valid.
+- Decoder stdout accepts one UTF-8 JSON object per line. A spot requires nonblank callsign and integer offset_hz, status requires string message, noise requires finite numeric db. Optional seq, bytes and first are diagnostic fields. Ignore blanks. Limit content to 65536 bytes excluding LF and optional CR in CRLF. Count malformed or oversized records once, drain through newline or EOF, and resume. Decoder stderr goes to rate-limited service logs.
+- Daemon stdout is NDJSON only. Attach trusted decoder_id, mode, generation, session_id and UTC timestamp, plus rf_hz for spots. The bounded event queue holds 256 records and discards oldest first.
+- A new TCP generation invalidates child sessions, clears stale queues and starts fresh workers on first samples. Each child gets a daemon-wide monotonic session_id. Reject obsolete events on admission and publication.
+- Arm write_timeout (default 10s) only during stdin writes. A timeout terminates that child. Restart after unexpected exit with 250ms exponential backoff, 20% jitter, 30s cap and 10s healthy reset. Shutdown allows 2s for EOF before forced termination. Wait once per started child.
+- Mock fault flags include -exit-after, -exit-code, -malformed-every, -oversize-every, -trailing-every and -offset-hz. Fault records precede the normal event. Run go test -race -count=5 ./... for Slice 2 acceptance.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -14,6 +15,12 @@ func main() {
 	size := flag.Int("chunk", 1024, "bytes per event (1 to 1048576)")
 	delay := flag.Duration("delay", 0, "pause before each read")
 	stall := flag.Int("stall-after", -1, "stop reading after N chunks until killed (-1 disables)")
+	exitAfter := flag.Int("exit-after", -1, "exit after N chunks")
+	exitCode := flag.Int("exit-code", 0, "exit status")
+	malformed := flag.Int("malformed-every", 0, "inject invalid JSON every N chunks")
+	oversize := flag.Int("oversize-every", 0, "inject oversized record every N chunks")
+	trailing := flag.Int("trailing-every", 0, "inject trailing tokens every N chunks")
+	offset := flag.Int64("offset-hz", 700, "spot offset")
 	flag.Parse()
 	if *size < 1 || *size > 1<<20 || *delay < 0 || *stall < -1 {
 		flag.Usage()
@@ -22,6 +29,9 @@ func main() {
 	buf := make([]byte, *size)
 	out := json.NewEncoder(os.Stdout)
 	for i := 0; ; i++ {
+		if i == *exitAfter {
+			os.Exit(*exitCode)
+		}
 		if i == *stall {
 			fmt.Fprintln(os.Stderr, "stalled")
 			for {
@@ -42,11 +52,20 @@ func main() {
 		switch i % 3 {
 		case 0:
 			event["callsign"] = "K1ABC"
-			event["offset_hz"] = 700
+			event["offset_hz"] = *offset
 		case 1:
 			event["message"] = "running"
 		case 2:
 			event["db"] = -95
+		}
+		if *malformed > 0 && (i+1)%*malformed == 0 {
+			fmt.Println("{")
+		}
+		if *oversize > 0 && (i+1)%*oversize == 0 {
+			fmt.Println(strings.Repeat("x", 65537))
+		}
+		if *trailing > 0 && (i+1)%*trailing == 0 {
+			fmt.Println("{} extra")
 		}
 		if err := out.Encode(event); err != nil {
 			fmt.Fprintln(os.Stderr, err)

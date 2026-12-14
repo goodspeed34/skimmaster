@@ -1,0 +1,63 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+)
+
+type Decoder struct {
+	ID            string   `json:"id"`
+	Mode          string   `json:"mode"`
+	Enabled       bool     `json:"enabled"`
+	Command       string   `json:"command"`
+	Args          []string `json:"args"`
+	QueueCapacity int      `json:"queue_capacity"`
+	WriteTimeout  Duration `json:"write_timeout"`
+}
+
+func (d *Decoder) UnmarshalJSON(data []byte) error {
+	type plain Decoder
+	v := plain{QueueCapacity: 16, WriteTimeout: Duration{10 * time.Second}}
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&v); err != nil {
+		return err
+	}
+	*d = Decoder(v)
+	return nil
+}
+func (d Decoder) Stream() string {
+	if d.Mode == "CW" {
+		return "IQ"
+	}
+	return "AF"
+}
+func validateDecoders(ds []Decoder, streams map[string]bool) error {
+	ids := map[string]bool{}
+	for _, d := range ds {
+		if strings.TrimSpace(d.ID) == "" || ids[d.ID] {
+			return fmt.Errorf("empty or duplicate decoder ID %q", d.ID)
+		}
+		ids[d.ID] = true
+		if d.Mode != "CW" && d.Mode != "FT8" && d.Mode != "SSTV" {
+			return fmt.Errorf("%s: unsupported mode %q", d.ID, d.Mode)
+		}
+		if strings.TrimSpace(d.Command) == "" || strings.ContainsRune(d.Command, 0) {
+			return fmt.Errorf("%s: invalid command", d.ID)
+		}
+		for _, a := range d.Args {
+			if strings.ContainsRune(a, 0) {
+				return fmt.Errorf("%s: invalid argument", d.ID)
+			}
+		}
+		if d.QueueCapacity < 1 || d.QueueCapacity > 256 || d.WriteTimeout.Duration <= 0 {
+			return fmt.Errorf("%s: require queue_capacity 1..256 and positive write_timeout", d.ID)
+		}
+		if d.Enabled && !streams[d.Stream()] {
+			return fmt.Errorf("%s requires %s", d.ID, d.Stream())
+		}
+	}
+	return nil
+}

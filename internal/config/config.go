@@ -20,20 +20,21 @@ func (d *Duration) UnmarshalText(b []byte) error {
 }
 
 type Config struct {
-	Address        string   `json:"address"`
-	Frequency      uint32   `json:"frequency"`
-	Streams        []string `json:"streams"`
-	IQFormat       string   `json:"iq_format"`
-	AFFormat       string   `json:"af_format"`
-	AFRate         uint32   `json:"af_rate"`
-	Sideband       string   `json:"sideband"`
-	ConnectTimeout Duration `json:"connect_timeout"`
-	ReadTimeout    Duration `json:"read_timeout"`
-	InitialDelay   Duration `json:"initial_delay"`
-	MaxDelay       Duration `json:"max_delay"`
-	IQQueue        int      `json:"iq_queue"`
-	AFQueue        int      `json:"af_queue"`
-	FFTQueue       int      `json:"fft_queue"`
+	Decoders       []Decoder `json:"decoders"`
+	Address        string    `json:"address"`
+	Frequency      uint32    `json:"frequency"`
+	Streams        []string  `json:"streams"`
+	IQFormat       string    `json:"iq_format"`
+	AFFormat       string    `json:"af_format"`
+	AFRate         uint32    `json:"af_rate"`
+	Sideband       string    `json:"sideband"`
+	ConnectTimeout Duration  `json:"connect_timeout"`
+	ReadTimeout    Duration  `json:"read_timeout"`
+	InitialDelay   Duration  `json:"initial_delay"`
+	MaxDelay       Duration  `json:"max_delay"`
+	IQQueue        int       `json:"iq_queue"`
+	AFQueue        int       `json:"af_queue"`
+	FFTQueue       int       `json:"fft_queue"`
 }
 
 func Default() Config {
@@ -103,5 +104,5 @@ func (c Config) Validate() error {
 	if c.InitialDelay.Duration <= 0 || c.MaxDelay.Duration < c.InitialDelay.Duration || c.MaxDelay.Duration > 24*time.Hour {
 		return fmt.Errorf("require 0 < initial_delay <= max_delay <= 24h")
 	}
-	return nil
+	return validateDecoders(c.Decoders, seen)
 }

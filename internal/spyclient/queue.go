@@ -81,3 +81,13 @@ func (q *queue) read(r *p.Reader, h p.Header, gen uint64, discard *[]byte) error
 	}
 	return nil
 }
+
+// OutstandingFrames includes queued and consumer-held frames. After shutdown
+// and consumer drain it must be zero.
+func (c *Client) OutstandingFrames() int {
+	n := 0
+	for _, q := range []*queue{c.iq, c.af, c.fft} {
+		n += cap(q.free) - len(q.free)
+	}
+	return n
+}

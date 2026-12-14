@@ -1,0 +1,31 @@
+{
+  "decoders": [
+    {
+      "id": "cw-1",
+      "mode": "CW",
+      "enabled": true,
+      "command": "./mockdecoder",
+      "args": [
+        "-chunk=8192"
+      ]
+    },
+    {
+      "id": "ft8-1",
+      "mode": "FT8",
+      "enabled": true,
+      "command": "./mockdecoder",
+      "args": [
+        "-chunk=8192"
+      ]
+    },
+    {
+      "id": "sstv-1",
+      "mode": "SSTV",
+      "enabled": true,
+      "command": "./mockdecoder",
+      "args": [
+        "-chunk=8192"
+      ]
+    }
+  ]
+}
