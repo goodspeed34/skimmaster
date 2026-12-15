@@ -40,7 +40,7 @@ func (s *Supervisor) Run(ctx context.Context, r config.Receiver) {
 	delay := 250 * time.Millisecond
 	for id := uint64(1); ctx.Err() == nil; id++ {
 		s.healthy.Store(false)
-		err := s.once(ctx, r, id)
+		err := s.once(ctx, r, id, nil)
 		if ctx.Err() != nil {
 			return
 		}
@@ -56,7 +56,7 @@ func (s *Supervisor) Run(ctx context.Context, r config.Receiver) {
 		delay = min(30*time.Second, 2*delay)
 	}
 }
-func (s *Supervisor) once(ctx context.Context, r config.Receiver, id uint64) error {
+func (s *Supervisor) once(ctx context.Context, r config.Receiver, id uint64, probe func() error) (result error) {
 	token := rand.Text()
 	api, e := receiver.New(r.Control, token)
 	if e != nil {
@@ -75,13 +75,36 @@ func (s *Supervisor) once(ctx context.Context, r config.Receiver, id uint64) err
 	cmd := exec.Command(r.Command, args...)
 	for _, env := range os.Environ() {
 		key, _, _ := strings.Cut(env, "=")
-		if !strings.HasPrefix(strings.ToUpper(key), "SKIMMASTER_WEB_") && !strings.EqualFold(key, "EASYSPYSERV_CONTROL_TOKEN") {
+		if !strings.HasPrefix(strings.ToUpper(key), "SKIM_EXTIO_") && !strings.HasPrefix(strings.ToUpper(key), "SKIMMASTER_WEB_") && !strings.EqualFold(key, "EASYSPYSERV_CONTROL_TOKEN") {
 			cmd.Env = append(cmd.Env, env)
 		}
 	}
 	cmd.Env = append(cmd.Env, "EASYSPYSERV_CONTROL_TOKEN="+token)
+	if r.Device == "extio" {
+		if r.ExtGain != nil {
+			cmd.Env = append(cmd.Env, fmt.Sprintf("SKIM_EXTIO_GAIN=%d", *r.ExtGain))
+		}
+		if r.ExtAGC != nil {
+			cmd.Env = append(cmd.Env, fmt.Sprintf("SKIM_EXTIO_AGC=%d", *r.ExtAGC))
+		}
+	}
 	cmd.Stdout = &logs{}
 	cmd.Stderr = &logs{}
+	if probe != nil {
+		tail := &diagnostic{secret: token}
+		cmd.Stderr = tail
+		// Registered before process cleanup so Wait has joined the stderr pump.
+		defer func() {
+			if result == nil {
+				result = ctx.Err()
+			}
+			if result != nil {
+				if detail := tail.text(); detail != "" {
+					result = fmt.Errorf("%w\nEasySpyServ · %s", result, detail)
+				}
+			}
+		}()
+	}
 	cmd.WaitDelay = r.Grace.Duration
 	stdin, e := cmd.StdinPipe()
 	if e != nil {
@@ -94,7 +117,8 @@ func (s *Supervisor) once(ctx context.Context, r config.Receiver, id uint64) err
 	}
 
 	done := make(chan struct{})
-	go func() { cmd.Wait(); close(done) }()
+	var exit error
+	go func() { exit = cmd.Wait(); close(done) }()
 	life := make(chan struct{})
 	defer func() {
 		s.Current.Store(nil)
@@ -117,10 +141,16 @@ func (s *Supervisor) once(ctx context.Context, r config.Receiver, id uint64) err
 		case <-ctx.Done():
 			return nil
 		case <-done:
+			if probe != nil {
+				if exit != nil {
+					return fmt.Errorf("%s startup failed (%w)", r.Device, exit)
+				}
+				return fmt.Errorf("%s stopped before it was ready", r.Device)
+			}
 			return nil
 		case <-clock.C:
-			probe, stop := context.WithTimeout(ctx, time.Second)
-			v, err := api.Request(probe, 0, 0)
+			requestCtx, stop := context.WithTimeout(ctx, time.Second)
+			v, err := api.Request(requestCtx, 0, 0)
 			stop()
 			if s.Current.Load() == nil {
 				if err != nil {
@@ -128,6 +158,9 @@ func (s *Supervisor) once(ctx context.Context, r config.Receiver, id uint64) err
 						return err
 					}
 					continue
+				}
+				if probe != nil {
+					return probe()
 				}
 				s.Current.Store(&Instance{api, cmd.Process.Pid, id, life})
 				last = time.Now()
@@ -145,4 +178,40 @@ func (s *Supervisor) once(ctx context.Context, r config.Receiver, id uint64) err
 			}
 		}
 	}
+}
+
+// Test owns one temporary receiver and reaps it before returning.
+func Test(ctx context.Context, r config.Receiver, probe func() error) error {
+	var s Supervisor
+	err := s.once(ctx, r, 1, probe)
+	if err == nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+// Keep only the final 2 KiB of test diagnostics, including unflushed lines.
+type diagnostic struct {
+	secret string
+	tail   []byte
+}
+
+func (d *diagnostic) Write(p []byte) (int, error) {
+	const limit = 2048
+	n := len(p)
+	if n >= limit {
+		d.tail = d.tail[:0]
+		p = p[n-limit:]
+	} else if extra := len(d.tail) + n - limit; extra > 0 {
+		d.tail = d.tail[:copy(d.tail, d.tail[extra:])]
+	}
+	d.tail = append(d.tail, p...)
+	return n, nil
+}
+func (d *diagnostic) text() string {
+	s := strings.ToValidUTF8(string(d.tail), "�")
+	if d.secret != "" {
+		s = strings.ReplaceAll(s, d.secret, "[redacted]")
+	}
+	return strings.TrimSpace(s)
 }

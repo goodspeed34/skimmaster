@@ -54,6 +54,7 @@ func station(text string) string {
 func decode(mode, line string) record {
 	var name string
 	var hz, snr float64
+	var message string
 	var wpm *float64
 	if mode == "CW" {
 		var v struct {
@@ -93,12 +94,14 @@ func decode(mode, line string) record {
 			if f[4] != "~" {
 				return nil
 			}
+			message = strings.Join(f[5:], " ")
 			if f[5] == "CQ" {
 				name = station(strings.Join(f[5:], " "))
 			} else if len(f) > 6 {
 				name = strings.Trim(f[6], "<>")
 			}
 		case "WSPR":
+			message = strings.Join(f[5:], " ")
 			hz *= 1e6
 			name = strings.Trim(f[5], "<>")
 		default:
@@ -109,6 +112,9 @@ func decode(mode, line string) record {
 		return nil
 	}
 	r := record{"type": "spot", "callsign": name, "offset_hz": int64(math.Round(hz))}
+	if message != "" {
+		r["message"] = message
+	}
 	if !math.IsNaN(snr) && !math.IsInf(snr, 0) {
 		r["snr_db"] = snr
 	}
@@ -333,7 +339,13 @@ func main() {
 	mode := flag.String("mode", "CW", "CW, FT8, WSPR or SSTV")
 	rate := flag.Int("iq-rate", 192000, "IQ pairs per second")
 	images := flag.String("images", "images", "SSTV output directory")
+	metadata := flag.Bool("metadata", false, "print decoder metadata")
+	flag.BoolVar(metadata, "capabilities", false, "print decoder metadata")
 	flag.Parse()
+	if *metadata {
+		json.NewEncoder(os.Stdout).Encode(map[string]any{"name": "skimadapter", "version": "1", "engine": "external tools", "format": "s16", "modes": []string{"CW", "FT8", "WSPR", "SSTV"}, "arguments": "bridge"})
+		return
+	}
 	name := map[string]string{"CW": "morsedec-iqlive", "FT8": "jt9", "WSPR": "wsprd", "SSTV": "sstv"}[*mode]
 	if name == "" || *rate <= 0 {
 		log.Fatal("invalid mode or sample rate")

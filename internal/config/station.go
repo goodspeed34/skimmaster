@@ -11,6 +11,8 @@ import (
 )
 
 type Receiver struct {
+	ExtGain   *int     `json:"extio_gain_index,omitempty"`
+	ExtAGC    *int     `json:"extio_agc_index,omitempty"`
 	Mode      string   `json:"mode"`
 	Address   string   `json:"address"`
 	Control   string   `json:"control_addr"`
@@ -58,6 +60,9 @@ func (c Config) station() error {
 	}
 	if r.Mode != "managed" && r.Mode != "external" || r.Rate < 8000 || r.Frequency == 0 || r.Max < 1 || r.Max > 64 || r.Startup.Duration <= 0 || r.Stall.Duration <= 0 || r.Grace.Duration <= 0 {
 		return fmt.Errorf("invalid receiver limits")
+	}
+	if r.ExtGain != nil && (r.Mode != "managed" || r.Device != "extio" || *r.ExtGain < 0 || *r.ExtGain >= 128) || r.ExtAGC != nil && (r.Mode != "managed" || r.Device != "extio" || *r.ExtAGC < 0 || *r.ExtAGC >= 16) {
+		return fmt.Errorf("invalid ExtIO control index")
 	}
 	if r.Mode == "managed" {
 		for _, a := range []string{r.Address, r.Control} {

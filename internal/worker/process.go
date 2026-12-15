@@ -55,7 +55,7 @@ func (w *Worker) run(ctx context.Context) {
 			return
 		}
 		w.mu.Lock()
-		if w.src.Generation != generation || !live(src) {
+		if w.changed != changed || w.src.Generation != generation || !live(src) {
 			w.mu.Unlock()
 			continue
 		}
@@ -107,7 +107,7 @@ func (w *Worker) child(ctx context.Context, src router.Source, changed <-chan st
 	s := session{w, src, nextSession.Add(1), cmd.Process.Pid}
 	w.mu.Lock()
 	w.starts.Add(1)
-	if w.src.Generation == src.Generation && live(src) {
+	if w.changed == changed && w.src.Generation == src.Generation && live(src) {
 		w.lastError = ""
 		w.id = s.id
 		w.pid = s.pid
@@ -144,7 +144,7 @@ func (w *Worker) child(ctx context.Context, src router.Source, changed <-chan st
 	w.mu.Lock()
 	w.id = 0
 	w.state = "stopping"
-	if w.src.Generation == src.Generation {
+	if w.changed == changed && w.src.Generation == src.Generation {
 		w.flush()
 	}
 	w.mu.Unlock()

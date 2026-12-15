@@ -11,11 +11,21 @@ function row(values) {
 function table(id, rows) {
   const body = document.getElementById(id);
   if (!body) return;
+  let message = "Waiting for data";
+  if (id === "workers") {
+    const filters = document.getElementById("worker-filter").elements;
+    const total = rows.length;
+    rows = rows.filter(values =>
+      (!filters.hide_outside.defaultChecked || values[19] !== "out of range") &&
+      (!filters.running.defaultChecked || values[3] === "running"));
+    document.getElementById("worker-count").textContent = rows.length + " of " + total + " workers";
+    if (total) message = "No workers match these filters";
+  }
   if (rows.length) body.replaceChildren(...rows.map(row));
   else {
-    const empty = row(["Waiting for data"]);
+    const empty = row([message]);
     empty.className = "empty";
-    empty.cells[0].colSpan = 15;
+    empty.cells[0].colSpan = body.closest("table").tHead.rows[0].cells.length;
     body.replaceChildren(empty);
   }
   if (id === "noise") for (const tr of body.rows) {
@@ -36,18 +46,20 @@ function listen(name, fn) {
   source.addEventListener(name, event => fn(JSON.parse(event.data)));
 }
 listen("snapshot", s => {
-  table("spots", s.Spots);table("channels", s.Channels);
+  table("messages", s.Messages);table("spots", s.Spots);table("channels", s.Channels);
   table("workers", s.Workers);
   table("noise", s.Noise);
   statusUpdate(s.Status);
 });
-listen("spot", values => {
-  const body = document.getElementById("spots");
+function prepend(id, values) {
+  const body = document.getElementById(id);
   if (!body) return;
   body.querySelector(".empty")?.remove();
   body.prepend(row(values));
   while (body.rows.length > 200) body.lastElementChild.remove();
-});
+}
+listen("spot", values => prepend("spots", values));
+listen("decode", values => prepend("messages", values));
 listen("worker", rows => table("workers", rows));
 listen("noise", rows => table("noise", rows));
 listen("status", statusUpdate);

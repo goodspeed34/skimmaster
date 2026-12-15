@@ -1,2 +1,2 @@
-# A unified diff prefixes unchanged lines with a space, including blank and tab-indented lines.
-testdata/easyspyserv.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
+decoders/third_party/** -text whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+*.sh text eol=lf

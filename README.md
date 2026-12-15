@@ -1,8 +1,26 @@
 # Skim Master
 
-## Slice 7 · Run a station
+## Slice 8 · Run the bundled station
 
-Build skimmasterd and EasySpyServ from the paired checkouts. For a fresh clone use the EasySpyServ revision and patch in the parity workflow once. Applying the patch to an already modified checkout is unnecessary.
+Extract the release ZIP into its own directory. On Windows, run these commands there.
+
+```powershell
+.\skimmasterd.exe --verify-decoders
+$station = Join-Path $env:LOCALAPPDATA 'SkimMaster\Station'
+.\skimmasterd.exe --dir $station
+```
+
+On first launch open http://127.0.0.1:8080/setup and enter the token displayed by the daemon. For terminal setup add `--wizard`. The packaged receiver is selected by `@bundle`. Both forms offer editable presets from 160 m through 10 m when the corresponding binaries are in the adjacent decoders directory. The default tone receiver is for testing. Choose a recording or a live receiver for real spots. Preview coverage before saving. Only channels fully inside the capture run.
+
+For recording playback, copy [the native example](configs/15m-native.example.json) to a **new** station directory as config.json. Put the recording alongside it or change receiver.file to its absolute path. Use `--dir` with that directory. The example follows the earlier test dial of 21.080 MHz for FT4. The wizard uses 21.140 MHz for 15 m FT4. Both that dial and 21.0946 MHz WSPR fall outside this recording. Live decoder timing follows the computer clock, so accelerated, looped or arbitrarily started playback may miss digital signals. Use the timestamped test for offline checks.
+
+Inspect `/channels` for the latest call per stream, `/workers` for completed and skipped slots and audio gaps, `/noise` for received levels, and `/config` for adapter verification. The overview and spot exports use the normal validated event stream.
+
+See [Native adapter build and test instructions](decoders/README.md) for discovery order, known-answer tests, engine limitations and source redistribution. Skim Master and the original adapter code are licensed under GPL-3.0-or-later. EasySpyServ remains GPL-3.0-only. Bundles include upstream notices and source.zip.
+
+## Slice 7 · Run a station from source
+
+Build skimmasterd and EasySpyServ from the paired checkouts. Use EasySpyServ commit 2431b123c1053c0850bb7e407d3a8145aa100130 in the sibling easyspyserv directory. This commit includes the shared protocol package.
 
 ```powershell
 go build ./cmd/skimmasterd
@@ -64,7 +82,7 @@ go build -o ./mockdecoder ./testdata/mockdecoder
 
 On Windows, use `-o mockdecoder.exe` for the second command and run `.\skimmasterd.exe -config config.mock.json`.
 
-The mock decoders emit synthetic events. The default `config.json` runs without decoders. Supply real decoder binaries separately.
+The mock decoders emit synthetic events. The default `config.json` runs without decoders. Use the bundled adapters or specify external binaries.
 
 ## Slice 3 — Embedded monitoring console
 
@@ -144,7 +162,7 @@ Use the icon menu for Open Web Console, Status Summary and Quit. Double-click op
 
 ### Release checks
 
-The parity workflow recreates the sibling EasySpyServ checkout from the pinned upstream commit and shared patch. Run go vet ./..., go build ./cmd/skimmasterd and go test -race -count=5 ./... on Linux and Windows. Verify all four CGO-disabled builds and process-tree teardown before tagging v0.1.0.
+The parity workflow recreates the sibling EasySpyServ checkout from the pinned upstream commit. Run go vet ./..., go build ./cmd/skimmasterd and go test -race -count=5 ./... on Linux and Windows. Verify all four CGO-disabled builds and process-tree teardown before tagging v0.1.0.
 
 ## Slice 5 — Receiver rotation, noise and exports
 
@@ -202,3 +220,34 @@ Run these on both Linux and macOS before release. Cross-builds alone do not exer
     go test -race -count=20 -run '^TestProcessTree$' ./internal/worker
 
 Verify descendant termination during watchdog recovery, profile replacement and daemon shutdown on each host.
+
+## Choosing installed decoders
+
+Setup lists adapters by mode, name, version and engine. Keep packaged adapters in decoders/ and place additional trusted executables in decoders/local/ beside skimmasterd. Opening setup runs these programs with --capabilities. Install only programs you trust. Restart setup to rescan. Choose a decoder and click Add selected decoder, then set its frequency. Uncheck presets to disable them. Receiver paths, ports and schedule settings are under Advanced. WAV setup reads the sample rate automatically.
+
+Run an adapter with --metadata or --capabilities to print one JSON object, for example `{"name":"My decoder","version":"1","engine":"DSP","modes":["FT8"],"format":"s16","rate":"12000"}`. By default setup supplies --sample-rate and --bandwidth plus --mode ft8 or ft4 for those modes. Set "arguments":"none" for raw stdin programs accepting no arguments. Additional adapters save an explicit path. The standard bundled presets stay portable.
+
+## Receiver setup
+
+Select the source, then use **Test receiver** before saving. Managed tests briefly open the device and check the Spy Server handshake. External tests connect without retuning. Neither saves changes or starts decoders. Close other applications using the device first.
+
+On Windows, place trusted ExtIO DLLs in the extio folder next to skimmasterd.exe. The x64 bundle includes both hosts. Install vendor dependencies separately. Listing files reads DLL headers only. Selecting or refreshing a plugin runs vendor code in the matching host.
+Managed **Test receiver** requires a spectrum frame. The RTL sources start at 100 MHz and 2.4 MS/s. Local RTL-SDR requires rtl_sdr on PATH. RTL over TCP needs a running rtl_tcp endpoint. HackRF requires hackrf_transfer on PATH and 2–20 MS/s. Test failures include device diagnostics when available.
+
+### ExtIO capability picker
+
+Choose a trusted plugin under ExtIO to load advertised sample rates and optional AGC and gain controls. Refresh capabilities repeats the isolated query and resets gain and AGC to device defaults. Some DLLs require open hardware or do not enumerate settings. Enter the rate manually in that case. The classic host accepts centers through 2147483647 Hz. Actual tuner coverage can be narrower and must be checked with Test receiver. Discovery runs plugin code without calling OpenHW or StartHW.
+
+Windows amd64 release builds require Visual Studio x86 C++ build tools and Clang. Both helpers use decoders/extio/host.c, derived from EasySpyServ under GPL-3.0-only. Place vendor DLLs next to the installed helpers. Leave vendor dependencies in place when upgrading both hosts.
+
+### FTx Messages
+
+Open /messages for the last 200 FT8, FT4 and WSPR decodes in receipt order, including repeated transmissions. Received UTC is the daemon arrival time. Audio Hz is the decoded offset, RF kHz includes the carrier and sideband. A dash indicates unavailable SNR. The view is in memory and the live telemetry tap may drop updates under load.
+
+Spot NDJSON now includes the full decoded message when available. A decoded payload with no identifiable transmitter uses type decode with message and offset_hz instead of inventing a callsign. Only callsign spots enter exports and reporting sinks. The bundled FT library supports standard and nonstandard calls, free text and telemetry. Unresolved hashed calls may appear as <...>. The console cannot recover unsupported encodings or signals missed by the decoder.
+
+### FTx station map
+
+The Messages tab uses an embedded [Natural Earth 1:50m](https://www.naturalearthdata.com/) country map. No external tiles or callsign lookups are requested. Select orange Maidenhead squares to see calls, or blue paths for the station pair and approximate distance. Zoom and drag to inspect crowded areas. World resets the view.
+
+The last 200 received messages supply the four- and six-character locators. A directed FT8 or FT4 message links the two stations only when both have reported a grid in that window. WSPR reports supply locations. Paths use the latest available grid centers and represent the geographic short path, not a measured signal trajectory. No paths are inferred between unrelated CQ calls.

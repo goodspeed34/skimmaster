@@ -90,8 +90,17 @@ func (p *Pool) Run(ctx context.Context, r router.Router) {
 			case "AF":
 				frames = c.AF()
 			}
+			var gen, last uint64
 			for f := range frames {
 				if src := c.Connection(); src != nil && src.Generation == f.Generation && ctx.Err() == nil {
+					if gen == f.Generation && f.Ordinal != last+1 {
+						for _, sink := range r[ch.ID] {
+							if v, ok := sink.(interface{ Discontinuity() }); ok {
+								v.Discontinuity()
+							}
+						}
+					}
+					gen, last = f.Generation, f.Ordinal
 					r.Dispatch(ch.ID, router.Source{Generation: f.Generation, Done: src.Done}, f.Payload)
 				}
 				f.Release()

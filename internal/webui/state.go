@@ -39,6 +39,8 @@ func (r ring[T]) recent() []T {
 
 type Row []string
 type decoder struct {
+	lastSpot, channel           string
+	spotAt                      time.Time
 	coverage, requested, tuned  string
 	stats                       worker.Stats
 	mode, stream, message, last string
@@ -46,6 +48,7 @@ type decoder struct {
 	samples                     ring[float64]
 }
 type StateStore struct {
+	messages                      ring[Row]
 	channels                      []Row
 	receiver                      string
 	mu                            sync.RWMutex
@@ -71,13 +74,14 @@ type ConnectionSnapshot struct {
 	SinkDrops    uint64
 }
 type Snapshot struct {
+	Messages              []Row
 	Channels              []Row
 	Spots, Workers, Noise []Row
 	Status                map[string]string
 }
 
 func NewState(cfg config.Config) *StateStore {
-	s := &StateStore{start: time.Now(), frequency: frequency(int64(cfg.Frequency)), dec: map[string]*decoder{}, profile: schedule.Decision{Profile: "base", Mode: "manual"}, address: cfg.Address, sideband: cfg.Sideband, window: cfg.DedupWindow.Duration, spots: ring[Spot]{data: make([]Spot, 0, MaxRecords)}}
+	s := &StateStore{messages: ring[Row]{data: make([]Row, 0, 200)}, start: time.Now(), frequency: frequency(int64(cfg.Frequency)), dec: map[string]*decoder{}, profile: schedule.Decision{Profile: "base", Mode: "manual"}, address: cfg.Address, sideband: cfg.Sideband, window: cfg.DedupWindow.Duration, spots: ring[Spot]{data: make([]Spot, 0, MaxRecords)}}
 	for _, d := range cfg.Decoders {
 		s.ids = append(s.ids, d.ID)
 		state := "disabled"
@@ -87,6 +91,7 @@ func NewState(cfg config.Config) *StateStore {
 		s.dec[d.ID] = &decoder{stats: worker.Stats{ID: d.ID, State: state, Capacity: d.QueueCapacity}, mode: d.Mode, stream: d.Stream(), samples: ring[float64]{data: make([]float64, 0, 120)}}
 		if d.Input != nil {
 			x := s.dec[d.ID]
+			x.channel = d.Channel
 			x.coverage = d.Eligibility
 			if x.coverage == "" {
 				x.coverage = "waiting for receiver"
@@ -114,23 +119,32 @@ func number(v *float64) string {
 func (d *decoder) advance(id uint64) {
 	if id > d.session {
 		d.session = id
+		d.lastSpot = ""
+		d.spotAt = time.Time{}
 		d.message = ""
 	}
 }
 
 // ApplyEvent returns the new spot row, if any. No event owner is retained.
-func (s *StateStore) ApplyEvent(e worker.Event) Row {
+func (s *StateStore) ApplyEvent(e worker.Event) Row { spot, _ := s.apply(e); return spot }
+func (s *StateStore) apply(e worker.Event) (Row, Row) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := s.dec[e.DecoderID]
 	if d == nil || e.SessionID < d.session || e.Generation < d.stats.Generation {
-		return nil
+		return nil, nil
 	}
 	d.advance(e.SessionID)
+	row := decodedRow(e)
+	if row != nil {
+		s.messages.push(row)
+	}
 	utc := e.Timestamp.UTC().Format("15:04:05")
 	switch e.Type {
 	case "spot":
-		return s.addSpot(e)
+		d.lastSpot = fmt.Sprintf("%s %s · %s kHz · %s UTC", e.Mode, e.Callsign, frequency(e.RF), utc)
+		d.spotAt = e.Timestamp
+		return s.addSpot(e), row
 	case "status":
 		if e.Message != nil {
 			d.message = *e.Message
@@ -141,7 +155,7 @@ func (s *StateStore) ApplyEvent(e worker.Event) Row {
 			d.last = utc
 		}
 	}
-	return nil
+	return nil, row
 }
 func (s *StateStore) UpdateWorkers(stats []worker.Stats) {
 	s.mu.Lock()
@@ -165,7 +179,7 @@ func (s *StateStore) Snapshot() Snapshot {
 	listener, auth, limits := s.listener, s.auth, s.limits
 	var dropped, events uint64
 	receiver := s.receiver
-	out := Snapshot{Channels: s.channels, Spots: []Row{}, Workers: []Row{}, Noise: []Row{}}
+	out := Snapshot{Messages: s.messages.recent(), Channels: s.channels, Spots: []Row{}, Workers: []Row{}, Noise: []Row{}}
 	c := s.conn
 	copies := make([]decoder, 0, len(s.ids))
 	for _, id := range s.ids {
@@ -186,7 +200,7 @@ func (s *StateStore) Snapshot() Snapshot {
 		if w.State == "running" {
 			active++
 		}
-		out.Workers = append(out.Workers, Row{w.ID, d.mode, d.stream, w.State, str(w.PID), str(w.Generation), str(w.SessionID), fmt.Sprintf("%d/%d", w.Queued, w.Capacity), str(w.Received), str(w.Written), str(w.Dropped), str(w.Restarts), str(w.Timeouts), d.message, w.LastStderr, fmt.Sprintf("%.2f%%", diagnostics.Percent(w.Dropped, w.Received)), str(w.Valid), str(w.WrittenBytes), d.requested, d.coverage})
+		out.Workers = append(out.Workers, Row{w.ID, d.mode, d.stream, w.State, str(w.PID), str(w.Generation), str(w.SessionID), fmt.Sprintf("%d/%d", w.Queued, w.Capacity), str(w.Received), str(w.Written), str(w.Dropped), str(w.Restarts), str(w.Timeouts), d.message, w.LastStderr, fmt.Sprintf("%.2f%%", diagnostics.Percent(w.Dropped, w.Received)), str(w.Valid), str(w.WrittenBytes), d.requested, d.coverage, str(w.CompletedSlots), str(w.SkippedSlots), str(w.Gaps)})
 		a := d.samples.data
 		result := noise.Analyze(a)
 		if result.State == "spike" || result.State == "elevated" {
@@ -241,4 +255,15 @@ func (s *StateStore) Snapshot() Snapshot {
 		"events": str(h.ValidEvents), "invalid": str(h.RejectedEvents), "utc": h.UTC.Format("15:04:05"), "config": "valid", "health": c.Cadence,
 	}
 	return out
+}
+func decodedRow(e worker.Event) Row {
+	if (e.Type != "spot" && e.Type != "decode") || e.Message == nil || e.Offset == nil || strings.TrimSpace(*e.Message) == "" {
+		return nil
+	}
+	switch e.Mode {
+	case "FT4", "FT8", "WSPR":
+	default:
+		return nil
+	}
+	return Row{e.Timestamp.UTC().Format("01-02 15:04:05"), e.Mode, frequency(e.RF), str(*e.Offset), number(e.SNR), *e.Message, e.DecoderID}
 }

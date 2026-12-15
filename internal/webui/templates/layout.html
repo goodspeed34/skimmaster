@@ -5,6 +5,7 @@
 <body><header><strong><span class="mark">▂▅█▅▂</span> SKIM MASTER</strong><span>Receiver Console</span><b class="badge" data-state="{{.Status.connection}}" data-stat="connection">{{.Status.connection}}</b></header>
 <div class="grid"><aside><section><h2>Navigation</h2><nav>
 <a href="/overview" {{if eq .Title "overview"}}aria-current="page"{{end}}>Overview</a>
+<a href="/messages" {{if eq .Title "messages"}}aria-current="page"{{end}}>FTx Messages</a>
 <a href="/channels">Channels</a><a href="/workers" {{if eq .Title "workers"}}aria-current="page"{{end}}>Workers</a>
 <a href="/noise" {{if eq .Title "noise"}}aria-current="page"{{end}}>Noise</a>
 <a href="/config" {{if eq .Title "config"}}aria-current="page"{{end}}>Config</a></nav></section>

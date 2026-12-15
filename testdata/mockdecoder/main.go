@@ -21,7 +21,13 @@ func main() {
 	oversize := flag.Int("oversize-every", 0, "inject oversized record every N chunks")
 	trailing := flag.Int("trailing-every", 0, "inject trailing tokens every N chunks")
 	offset := flag.Int64("offset-hz", 700, "spot offset")
+	metadata := flag.Bool("metadata", false, "print decoder metadata")
+	flag.BoolVar(metadata, "capabilities", false, "print decoder metadata")
 	flag.Parse()
+	if *metadata {
+		json.NewEncoder(os.Stdout).Encode(map[string]any{"name": "mockdecoder", "version": "1", "engine": "test fixture", "format": "s16", "modes": []string{"CW", "FT8", "WSPR", "SSTV", "FT4"}, "arguments": "none"})
+		return
+	}
 	if *size < 1 || *size > 1<<20 || *delay < 0 || *stall < -1 {
 		flag.Usage()
 		os.Exit(2)

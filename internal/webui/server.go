@@ -46,6 +46,9 @@ type Server struct {
 	viewMu     sync.RWMutex
 }
 type page struct {
+	Map                                          geography
+	HideOutside, RunningOnly                     bool
+	WorkerTotal                                  int
 	Token                                        string
 	Title, Address, Frequency, Sideband, Streams string
 	Settings, Decoders                           []Row
@@ -78,7 +81,7 @@ func display(cfg config.Config) page {
 	v.Settings = []Row{{"Spy Server", cfg.Address}, {"Carrier", v.Frequency + " kHz"}, {"Sideband", cfg.Sideband}, {"Streams", v.Streams}, {"IQ / AF format", cfg.IQFormat + " / " + cfg.AFFormat}, {"Audio rate", str(cfg.AFRate) + " Hz"}, {"Queues · IQ / AF / FFT", fmt.Sprintf("%d / %d / %d", cfg.IQQueue, cfg.AFQueue, cfg.FFTQueue)}, {"Connect / read timeout", cfg.ConnectTimeout.String() + " / " + cfg.ReadTimeout.String()}, {"Reconnect range", cfg.InitialDelay.String() + " – " + cfg.MaxDelay.String()}, {"Web listener", cfg.WebAddr}, {"Basic authentication", str(cfg.WebAuth)}}
 	v.Settings = append(v.Settings, Row{"Spot file", cfg.Sinks.File}, Row{"Format", cfg.Sinks.Format}, Row{"Rotation bytes", str(cfg.Sinks.MaxBytes)}, Row{"Local cluster", cfg.Sinks.Telnet}, Row{"Station", cfg.Sinks.Station})
 	for _, d := range cfg.Decoders {
-		v.Decoders = append(v.Decoders, Row{d.ID, d.Mode, str(d.Enabled), d.Command, arguments(d.Args), str(d.QueueCapacity), d.WriteTimeout.String()})
+		v.Decoders = append(v.Decoders, Row{d.ID, d.Mode, str(d.Enabled), d.Command, arguments(d.Args), str(d.QueueCapacity), d.WriteTimeout.String(), d.Adapter})
 	}
 	return v
 }
@@ -104,7 +107,7 @@ func New(cfg config.Config) (*Server, error) {
 	}
 	s := &Server{token: rand.Text(), exports: make(chan struct{}, MaxExports), peer: cfg.TimeReference, state: NewState(cfg), shutdownCh: make(chan struct{}), ping: 15 * time.Second, pages: map[string]*template.Template{}, view: display(cfg)}
 	mux := http.NewServeMux()
-	for _, name := range []string{"overview", "channels", "workers", "noise", "config"} {
+	for _, name := range []string{"overview", "messages", "channels", "workers", "noise", "config"} {
 		t, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
@@ -126,18 +129,26 @@ func New(cfg config.Config) (*Server, error) {
 			snap.Status["channel."+ch[0]] = strings.Join(ch[1:], " | ")
 		}
 		for _, worker := range snap.Workers {
-			snap.Status["worker."+worker[0]] = strings.Join([]string{worker[2], worker[3], worker[4], worker[5], worker[6], worker[len(worker)-1]}, " | ")
+			snap.Status["slots."+worker[0]] = strings.Join(worker[20:], " | ")
+			snap.Status["worker."+worker[0]] = strings.Join([]string{worker[2], worker[3], worker[4], worker[5], worker[6], worker[19]}, " | ")
 		}
 		json.NewEncoder(w).Encode(snap.Status)
 	})
-	for _, file := range []string{"style.css", "events.js"} {
+	mux.HandleFunc("GET /messages/map", func(w http.ResponseWriter, r *http.Request) {
+		s.state.mu.RLock()
+		rows := s.state.messages.recent()
+		s.state.mu.RUnlock()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(plot(rows))
+	})
+	for _, file := range []string{"style.css", "events.js", "world.svg", "map.js"} {
 		mux.Handle("GET /assets/"+file, http.FileServerFS(files))
 	}
 	u, p := sha256.Sum256([]byte(user)), sha256.Sum256([]byte(pass))
 	auth := cfg.WebAuth
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
@@ -168,6 +179,13 @@ func (s *Server) render(name string) http.HandlerFunc {
 		v.Token = s.token
 		v.Snapshot = s.state.Snapshot()
 		s.viewMu.RUnlock()
+		if name == "messages" {
+			v.Map = plot(v.Messages)
+		}
+		if name == "workers" {
+			q := r.URL.Query()
+			v.filterWorkers(q.Get("hide_outside") == "1", q.Get("running") == "1")
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := s.pages[name].ExecuteTemplate(w, "layout.html", v); err != nil {
 			log.Printf("web template: %v", err)
@@ -313,7 +331,14 @@ func (s *Server) collect(ctx context.Context, c Acquisition, m *worker.Manager, 
 			return
 		case e := <-tap:
 			if e.Current() {
-				if row := s.state.ApplyEvent(e); row != nil && s.state.window == 0 && s.broker.Count() > 0 {
+				row, decoded := s.state.apply(e)
+				if s.broker.Count() == 0 {
+					continue
+				}
+				if decoded != nil {
+					s.broker.Publish(message("decode", decoded))
+				}
+				if row != nil && s.state.window == 0 {
 					s.broker.Publish(message("spot", row))
 				}
 			}
@@ -430,4 +455,17 @@ func (s *Server) Switching() {
 	s.state.transition = "draining"
 	s.state.mu.Unlock()
 	s.broker.Publish(message("status", s.state.Snapshot().Status))
+}
+func (v *page) filterWorkers(outside, running bool) {
+	v.HideOutside, v.RunningOnly = outside, running
+	v.WorkerTotal = len(v.Workers)
+	// Snapshot owns its rows. Leave shared telemetry and diagnostics untouched.
+	visible := v.Workers[:0]
+	for _, row := range v.Workers {
+		if outside && row[19] == "out of range" || running && row[3] != "running" {
+			continue
+		}
+		visible = append(visible, row)
+	}
+	v.Workers = visible
 }

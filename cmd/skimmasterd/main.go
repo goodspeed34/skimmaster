@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"skimmaster/internal/bundle"
 	"skimmaster/internal/setup"
 	"skimmaster/internal/sinks"
 	"skimmaster/internal/tray"
@@ -41,6 +43,8 @@ func main() {
 	when := flag.String("at", "", "RFC3339 schedule preview time")
 	resume := flag.Bool("resume-schedule", false, "clear running loopback daemon override")
 	diag := flag.Bool("diag", false, "query running loopback daemon health")
+	list := flag.Bool("list-decoders", false, "inspect local decoder files")
+	verify := flag.Bool("verify-decoders", false, "probe local adapter capabilities")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -55,6 +59,14 @@ func main() {
 			flags++
 		}
 	})
+	if *list || *verify {
+		items, err := bundle.Inventory(dir, *verify)
+		json.NewEncoder(os.Stdout).Encode(items)
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if flags > 1 || flags > 0 && (explicit || dir == "") || *wizard && (dir == "" || !online) {
 		log.Fatal("use one directory flag or --config. --wizard requires a directory and normal startup")
 	}
@@ -93,6 +105,11 @@ func main() {
 	})
 	if dir != "" {
 		setup.Resolve(dir, &cfg)
+	}
+	if !*diag && !*resume {
+		if err := bundle.Configure(&cfg); err != nil {
+			log.Fatal(err)
+		}
 	}
 	if r := cfg.Receiver; r != nil && r.Mode == "external" && r.Control != "" {
 		if _, err := receiver.New(r.Control, os.Getenv("EASYSPYSERV_CONTROL_TOKEN")); err != nil {

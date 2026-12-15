@@ -29,7 +29,7 @@
 - Update this file whenever a convention changes.
 
 ## Test fixtures
-- For a fresh sibling checkout of easyspyserv at 9044ae2, run `git -C ../easyspyserv apply "$PWD/testdata/easyspyserv.patch"` once to add pkg/spyproto. The local checkout already includes this change.
+- Use sibling EasySpyServ commit 2431b123c1053c0850bb7e407d3a8145aa100130 with pkg/spyproto already included.
 - Use newFakeServer(t) in spyclient tests. Connect to s.addr and call s.disconnect() to force a reconnect.
 - Build ./testdata/mockdecoder explicitly. Flags are -chunk (bytes), -delay (Go duration before each read), and -stall-after (chunks before indefinite stall). Kill stalled children with a context deadline. The fixture cycles spot/status/noise and reports the first byte of each chunk for drop tests.
 
@@ -38,7 +38,6 @@
 - Run each spyclient.Client once. One consumer per stream owns every received *Frame until it calls Release exactly once. Do not access a released frame or its payload. Copy bytes before retaining them independently.
 - Each stream preallocates queue capacity plus two frame descriptors for the reader and consumer. Payload buffers grow on demand. A full queue drops its oldest frame. When every descriptor is held, the reader discards the incoming payload and counts the drop.
 - Generation increases after each successful handshake. Disconnect flushes queued frames. Only final shutdown closes the streams.
-- The patch in testdata targets EasySpyServ 9044ae2. For the earlier local 501dc8f checkout, remove the original patch with git apply -R using the patch from Skim Master 9a38851 before applying the current version, or start from 9044ae2.
 
 ## Slice 2 routing and decoder contract
 
@@ -86,4 +85,21 @@ Route IQ to CW and AF to concurrent FT8 and SSTV workers. Each worker drops its 
 - Receiver profiles change frequency only. Build one immutable channel pool per capture epoch. Require complete input coverage. Keep RF math in router/freq.go, protocol identifiers in spyproto and DSP in EasySpyServ.
 - Consolidate identical requests. Preserve separate bounded worker queues and trusted receiver instance, capture generation, channel ID, connection generation and decoder session. Reject stale events.
 - Supervise managed children through internal/process. Keep tokens out of logs, decoder environments, arguments and JSON. Remote control requires authenticated TLS.
-- Verify real EasySpyServ marker playback, retuning, setup, child recovery and zero-allocation dispatch. SKIM_TEST_RECORDING is optional local test input only. Refresh the pinned EasySpyServ patch when changing the shared contract.
+- Verify real EasySpyServ marker playback, retuning, setup, child recovery and zero-allocation dispatch. SKIM_TEST_RECORDING is optional local test input only. Update the pinned EasySpyServ commit in CI, scripts/release and documentation when changing the shared contract.
+
+## Slice 8 native decoder bundles
+
+- Keep skimmasterd CGO-free. Compile adapters separately with scripts/build-decoders.ps1 or sh scripts/build-decoders.sh. Keep mock-based default tests independent of native tools.
+- Preserve explicit command and argument behavior. For automatic station presets leave command and args empty. Resolve the canonical executable from the sibling decoders directory, managed bin directory, then PATH. Validate a present decoders.json before use. Never execute probes in --check.
+- Never bridge dropped audio across a native slot. Invalidate the affected native AF session, recycle its queued samples and align again on the next available UTC boundary. Other workers keep their independent queues. Live UTC is estimated. Offline UTC comes from the test recording metadata.
+- Keep RF calculations in router, with offline translation restricted to tagged tests. No production DSP in the daemon. Preserve the 64 KiB NDJSON limit and use stderr only for startup or faults.
+- Run go test -tags=realdecoders ./internal/worker/... after building adapters. SKIM_TEST_RECORDING enables optional local RF64 checks. Never commit or package private captures. See decoders/README.md for the end-to-end test.
+- Ship matching source and upstream notices with every release. Keep EasySpyServ unchanged. Preserve the native POSIX release gates.
+- Setup probes trusted adapters in decoders/ and decoders/local/ via --capabilities (alias --metadata). Keep discovery bounded and out of --check. Managed WAV setup reads the file rate before validation.
+- Discover trusted Windows plugin DLLs in extio/ beside the daemon by reading PE headers without loading DLLs. Test uses one bounded temporary managed receiver or a read-only external handshake, never saves or launches decoders.
+- Managed setup tests require a spectrum frame. Keep the last 2 KiB of test stderr, redact the temporary control credential and join the process before returning diagnostics. Keep radio preflight limits aligned with EasySpyServ Config.Limits.
+- Keep ExtIO capability inspection in architecture-matched helper processes with bounded output and a three-second deadline. Only display enumerated controls. Do not infer hardware limits from the classic API ceiling. Ship both helpers on Windows amd64.
+
+## Digital messages
+- Preserve the complete decoded text in spot.message for FT8, FT4 and WSPR. For payloads without a reliable transmitter, use a decode record with message and offset_hz. Never publish decode-only records to callsign sinks. Keep /messages independent of spot grouping, bounded to 200 records, and use the existing SSE endpoint.
+ - FTx mapping uses the 200-message snapshot only. Keep Maidenhead parsing and great-circle geometry outside sample and event locks. Never infer station locations from callsign prefixes. Embed offline map assets.

@@ -2,13 +2,17 @@ package setup
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"math/big"
 	"os"
+	"path/filepath"
 	"regexp"
+	"skimmaster/internal/bundle"
 	"skimmaster/internal/config"
 	"skimmaster/internal/coverage"
+	"skimmaster/internal/presets"
 	"skimmaster/internal/receiver"
 	"skimmaster/internal/schedule"
 	"skimmaster/internal/webui"
@@ -34,15 +38,86 @@ func Hertz(s string) (uint32, error) {
 
 type Field struct{ Label, Value string }
 type Form struct {
-	Fields  []Field
-	Rows    [][]Field
-	Message string
+	Caps      capabilities
+	Gain, AGC string
+	Choices   []bundle.Choice
+	Dir       string
+	Fields    []Field
+	Rows      [][]Field
+	Message   string
 }
 
 func NewForm() Form {
-	return Form{Fields: []Field{
+	f := Form{Fields: []Field{
 		{"Mode (managed/external)", "managed"}, {"Executable", "bin/easyspyserv.exe"}, {"Device", "tone"}, {"Data IP:port", "127.0.0.1:5555"}, {"Control (blank for fixed external)", "127.0.0.1:5556"}, {"Center", "14.1 MHz"}, {"Rate", "1 MS/s"}, {"Clients", "16"}, {"WAV recording", ""}, {"RTL upstream", ""}, {"ExtIO DLL", ""}, {"ExtIO host", ""}, {"Web IP:port", "127.0.0.1:8080"}, {"Basic auth (true/false)", "false"}, {"Daily UTC windows (name,Hz,start,end | ...)", ""},
 	}}
+	root := bundle.Root()
+	if root != "" {
+		if st, e := os.Stat(filepath.Join(root, bundle.Binary("easyspyserv"))); e == nil && st.Mode().IsRegular() {
+			f.Fields[1].Value = "@bundle"
+		}
+		choices, warnings := bundle.Catalog(root)
+		f.Choices = choices
+		f.Message = strings.Join(warnings, "\n")
+		defaults := map[string]string{}
+		for _, c := range choices {
+			if defaults[c.Mode] == "" || c.Default {
+				defaults[c.Mode] = c.Key
+			}
+		}
+		for _, p := range presets.HF() {
+			if key := defaults[p.Mode]; key != "" {
+				f.preset(p, key)
+			}
+		}
+	}
+	return f
+}
+func (f *Form) populate(root string) {
+	available := map[string]bool{}
+	for _, m := range []string{"CW", "FT8", "FT4", "WSPR"} {
+		if _, err := os.Stat(filepath.Join(root, "decoders", bundle.Binary(bundle.Name(m)))); err != nil {
+			continue
+		}
+		item, err := bundle.Find(root, "", m, "")
+		if err != nil {
+			f.Message += err.Error() + "\n"
+			continue
+		}
+		available[m] = item.Source == "decoders"
+	}
+	for _, p := range presets.HF() {
+		if !available[p.Mode] {
+			continue
+		}
+		f.preset(p, "")
+	}
+}
+func (f *Form) preset(p presets.Preset, key string) {
+	f.add()
+	row := f.Rows[len(f.Rows)-1]
+	for j, x := range []string{"true", p.Band + " " + p.Mode, p.Mode, key, p.Input.Type, fmt.Sprint(p.Input.Frequency), p.Input.Side, fmt.Sprint(p.Input.Width), fmt.Sprint(p.Input.Rate), ""} {
+		row[j].Value = x
+	}
+}
+func (f *Form) choose(key string) bool {
+	for _, c := range f.Choices {
+		if c.Key == key {
+			for _, p := range presets.HF() {
+				if p.Mode == c.Mode && p.Band == "20m" {
+					f.preset(p, key)
+					return true
+				}
+			}
+			f.add()
+			row := f.Rows[len(f.Rows)-1]
+			row[2].Value = c.Mode
+			row[3].Value = key
+			row[5].Value = "14.230 MHz"
+			return true
+		}
+	}
+	return false
 }
 func (f *Form) add() {
 	f.Rows = append(f.Rows, []Field{{"Enabled", "true"}, {"Name", fmt.Sprintf("Decoder %d", len(f.Rows)+1)}, {"Mode", "FT8"}, {"Executable", "bin/ft8decoder.exe"}, {"Input", "AF"}, {"Frequency", "14.074 MHz"}, {"Sideband", "USB"}, {"Width", "3 kHz"}, {"Rate", "12 kS/s"}, {"Arguments (| separated)", ""}})
@@ -56,6 +131,18 @@ func (f *Form) build() (config.Config, error) {
 	r.Mode = a[0].Value
 	r.Command = a[1].Value
 	r.Device = a[2].Value
+	if r.Mode == "managed" && r.Device == "wav" && a[8].Value != "" {
+		path := a[8].Value
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(f.Dir, path)
+		}
+		rate, err := wavRate(path)
+		if err != nil {
+			return c, err
+		}
+		a = append([]Field(nil), a...)
+		a[6].Value = fmt.Sprint(rate)
+	}
 	r.Address = a[3].Value
 	r.Control = a[4].Value
 	var e error
@@ -68,10 +155,40 @@ func (f *Form) build() (config.Config, error) {
 	if r.Max, e = strconv.Atoi(a[7].Value); e != nil {
 		return c, e
 	}
-	r.File = a[8].Value
-	r.Upstream = a[9].Value
-	r.DLL = a[10].Value
-	r.Host = a[11].Value
+	if r.Mode == "managed" {
+		switch r.Device {
+		case "wav":
+			r.File = a[8].Value
+			if r.File == "" {
+				return c, fmt.Errorf("choose an IQ recording or enter its path")
+			}
+		case "rtl_tcp":
+			r.Upstream = a[9].Value
+			if r.Upstream == "" {
+				r.Upstream = "127.0.0.1:1234"
+			}
+		case "extio":
+			if r.Frequency > 2147483647 {
+				return c, fmt.Errorf("classic ExtIO accepts centers up to 2147483647 Hz")
+			}
+			if len(f.Caps.Rates) > 0 && !hasOption(f.Caps.Rates, fmt.Sprint(r.Rate)) {
+				return c, fmt.Errorf("choose an advertised ExtIO sample rate")
+			}
+			if f.Gain != "" && !hasOption(f.Caps.Gains, f.Gain) || f.AGC != "" && !hasOption(f.Caps.AGCs, f.AGC) {
+				return c, fmt.Errorf("invalid ExtIO selection")
+			}
+			r.ExtGain = index(f.Gain)
+			r.ExtAGC = index(f.AGC)
+			r.DLL = a[10].Value
+			r.Host = a[11].Value
+			if r.DLL == "" || r.Host == "" {
+				return c, fmt.Errorf("select an ExtIO DLL with a matching host installed")
+			}
+		}
+	} else {
+		r.Command = ""
+		r.Device = ""
+	}
 	c.WebAddr = a[12].Value
 	if c.WebAuth, e = strconv.ParseBool(a[13].Value); e != nil {
 		return c, e
@@ -119,6 +236,27 @@ func (f *Form) build() (config.Config, error) {
 		if row[9].Value != "" {
 			d.Args = strings.Split(row[9].Value, "|")
 		}
+		if strings.HasPrefix(d.Command, "@decoders/") {
+			found := false
+			for _, choice := range f.Choices {
+				if choice.Key == d.Command {
+					found = true
+					if choice.Mode != d.Mode {
+						return c, fmt.Errorf("%s: choose a %s decoder", d.Name, d.Mode)
+					}
+					if choice.Default {
+						d.Command = ""
+					} else {
+						d.Command = choice.Path
+						d.Args = choice.Args(in.Rate, in.Width)
+					}
+					break
+				}
+			}
+			if !found {
+				return c, fmt.Errorf("%s: decoder unavailable", d.Name)
+			}
+		}
 		c.Decoders = append(c.Decoders, d)
 	}
 	if c.WebAddr != "" {
@@ -147,6 +285,10 @@ func preview(c config.Config) string {
 }
 func CLI(dir string, in io.Reader, out io.Writer) error {
 	f := NewForm()
+	f.Dir = dir
+	if f.Message != "" {
+		fmt.Fprintln(out, f.Message)
+	}
 	scan := bufio.NewScanner(in)
 	ask := func(fields []Field) error {
 		for i, x := range fields {
@@ -164,12 +306,132 @@ func CLI(dir string, in io.Reader, out io.Writer) error {
 		return nil
 	}
 	for {
-		if e := ask(f.Fields); e != nil {
-			return e
-		}
-		for _, row := range f.Rows {
-			if e := ask(row); e != nil {
+		if len(f.Choices) == 0 {
+			if e := ask(f.Fields); e != nil {
 				return e
+			}
+		} else {
+			fmt.Fprint(out, "Receiver [tone / wav / rtl / rtl_tcp / hackrf / extio / external / advanced]: ")
+			if !scan.Scan() {
+				return io.EOF
+			}
+			source := scan.Text()
+			if source != "external" && f.Fields[0].Value == "external" {
+				f.Fields[0].Value = "managed"
+				f.Fields[3].Value = "127.0.0.1:5555"
+				f.Fields[4].Value = "127.0.0.1:5556"
+			}
+			switch source {
+			case "external":
+				f.Fields[0].Value = "external"
+				f.Fields[4].Value = ""
+				if e := ask(f.Fields[3:7]); e != nil {
+					return e
+				}
+			case "rtl", "rtl_tcp", "hackrf", "extio":
+				f.Fields[2].Value = source
+				if source == "rtl_tcp" {
+					if e := ask(f.Fields[9:10]); e != nil {
+						return e
+					}
+				}
+				if source == "extio" {
+					plugins := discover(bundle.Root())
+					for j, p := range plugins {
+						fmt.Fprintf(out, "%d. %s (%d-bit)\n", j+1, p.Name, p.Bits)
+					}
+					if len(plugins) == 0 {
+						fmt.Fprintln(out, "Install trusted plugins in", filepath.Join(bundle.Root(), "extio"))
+						continue
+					}
+					fmt.Fprint(out, "Plugin number: ")
+					if !scan.Scan() {
+						return io.EOF
+					}
+					n, _ := strconv.Atoi(scan.Text())
+					if n < 1 || n > len(plugins) {
+						continue
+					}
+					f.selectPlugin(plugins[n-1].Name)
+					f.probePlugin(context.Background())
+					if f.Caps.Warning != "" {
+						fmt.Fprintln(out, f.Caps.Warning)
+					}
+					for _, option := range []struct {
+						title string
+						list  []Field
+						value *string
+					}{{"Sample rate", f.Caps.Rates, &f.Fields[6].Value}, {"AGC", f.Caps.AGCs, &f.AGC}, {"Gain", f.Caps.Gains, &f.Gain}} {
+						if len(option.list) == 0 {
+							continue
+						}
+						for k, v := range option.list {
+							fmt.Fprintf(out, "%d. %s\n", k+1, v.Label)
+						}
+						fmt.Fprintf(out, "%s number (Enter keeps default): ", option.title)
+						if !scan.Scan() {
+							return io.EOF
+						}
+						if scan.Text() != "" {
+							k, _ := strconv.Atoi(scan.Text())
+							if k < 1 || k > len(option.list) {
+								return fmt.Errorf("invalid %s selection", option.title)
+							}
+							*option.value = option.list[k-1].Value
+						}
+					}
+					if len(f.Caps.Rates) > 0 {
+						if e := ask(f.Fields[5:6]); e != nil {
+							return e
+						}
+						break
+					}
+				}
+				if e := ask(f.Fields[5:7]); e != nil {
+					return e
+				}
+			case "advanced":
+				if e := ask(f.Fields); e != nil {
+					return e
+				}
+			case "wav":
+				f.Fields[2].Value = "wav"
+				if e := ask(f.Fields[8:9]); e != nil {
+					return e
+				}
+				if e := ask(f.Fields[5:6]); e != nil {
+					return e
+				}
+			case "", "tone":
+				f.Fields[2].Value = "tone"
+			default:
+				continue
+			}
+		}
+		if len(f.Rows) > 0 {
+			fmt.Fprintf(out, "%d decoder presets. Edit individually or remove all? [edit/clear/Enter to keep] ", len(f.Rows))
+			if !scan.Scan() {
+				return io.EOF
+			}
+			switch scan.Text() {
+			case "clear":
+				f.Rows = nil
+			case "edit":
+				for _, row := range f.Rows {
+					if strings.HasPrefix(row[3].Value, "@decoders/") {
+						fmt.Fprintln(out, row[1].Value)
+						if e := ask(row[:2]); e != nil {
+							return e
+						}
+						if e := ask(row[5:9]); e != nil {
+							return e
+						}
+						continue
+					}
+					if e := ask(row); e != nil {
+						return e
+					}
+				}
 			}
 		}
 		for len(f.Rows) < 128 {
@@ -179,6 +441,28 @@ func CLI(dir string, in io.Reader, out io.Writer) error {
 			}
 			if !strings.EqualFold(scan.Text(), "y") {
 				break
+			}
+			if len(f.Choices) > 0 {
+				for j, c := range f.Choices {
+					fmt.Fprintf(out, "%d. %s\n", j+1, c.Label)
+				}
+				fmt.Fprint(out, "Choose decoder number: ")
+				if !scan.Scan() {
+					return io.EOF
+				}
+				j, _ := strconv.Atoi(scan.Text())
+				if j < 1 || j > len(f.Choices) {
+					continue
+				}
+				f.choose(f.Choices[j-1].Key)
+				row := f.Rows[len(f.Rows)-1]
+				if e := ask(row[1:2]); e != nil {
+					return e
+				}
+				if e := ask(row[5:9]); e != nil {
+					return e
+				}
+				continue
 			}
 			f.add()
 			if e := ask(f.Rows[len(f.Rows)-1]); e != nil {

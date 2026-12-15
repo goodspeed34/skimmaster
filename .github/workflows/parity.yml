@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: goodspeed34/easyspyserv
-          ref: 9044ae2658ed7a8fd5c4fa6c8ed9718f8fc203f5
+          ref: 2431b123c1053c0850bb7e407d3a8145aa100130
           path: easyspyserv
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -28,13 +28,12 @@ jobs:
         shell: bash
         working-directory: skimmaster
         run: |
-          git -C ../easyspyserv apply ../skimmaster/testdata/easyspyserv.patch
           (cd ../easyspyserv && go vet ./... && go build ./cmd/easyspyserv && go test -race -count=5 ./... && go test -race -count=20 ./internal/control)
           go vet ./...
           go build ./cmd/...
           go test -race -count=5 ./...
           go test -race -count=10 ./internal/router ./internal/worker ./internal/spyclient ./internal/channels ./internal/spyproc
-          go test -race -count=20 ./internal/webui ./internal/noise ./internal/schedule ./internal/diagnostics ./internal/coverage ./internal/setup
+          go test -race -count=20 ./internal/webui ./internal/noise ./internal/schedule ./internal/diagnostics ./internal/coverage ./internal/setup ./internal/bundle ./internal/presets
           go test -bench=. -benchmem ./internal/channels ./internal/noise ./internal/sinks ./internal/webui ./internal/router ./internal/worker
       - name: Verify standalone builds
         if: runner.os == 'Linux'

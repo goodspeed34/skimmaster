@@ -80,6 +80,14 @@ func (m *Manager) publish(e Event) {
 		return
 	}
 	e.owner.valid.Add(1)
+	if e.owner.cfg.Native && e.Message != nil {
+		switch *e.Message {
+		case "slot complete":
+			e.owner.completed.Add(1)
+		case "slot dropped: decoder busy", "slot dropped: timing gap":
+			e.owner.skipped.Add(1)
+		}
+	}
 	if e.Type == "spot" && m.SpotSink != nil {
 		m.SpotSink.Offer(e)
 	}
@@ -122,6 +130,7 @@ func (m *Manager) WriteEvents(out io.Writer) error {
 }
 
 type Worker struct {
+	gaps, completed, skipped                       atomic.Uint64
 	lastError                                      string
 	manager                                        *Manager
 	cfg                                            config.Decoder
@@ -141,6 +150,7 @@ type Worker struct {
 }
 
 type Stats struct {
+	Gaps, CompletedSlots, SkippedSlots             uint64
 	LastStderr                                     string
 	ID, State                                      string
 	PID, Queued, Capacity                          int
@@ -154,7 +164,7 @@ func (w *Worker) Stats() Stats {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	starts := w.starts.Load()
-	return Stats{LastStderr: w.lastError, ID: w.cfg.ID, State: w.state, PID: w.pid, Queued: len(w.queue), Capacity: cap(w.queue), Generation: w.src.Generation, SessionID: w.id,
+	return Stats{Gaps: w.gaps.Load(), CompletedSlots: w.completed.Load(), SkippedSlots: w.skipped.Load(), LastStderr: w.lastError, ID: w.cfg.ID, State: w.state, PID: w.pid, Queued: len(w.queue), Capacity: cap(w.queue), Generation: w.src.Generation, SessionID: w.id,
 		Received: w.received.Load(), Written: w.written.Load(), Dropped: w.dropped.Load(), WrittenBytes: w.writtenBytes.Load(),
 		Starts: starts, Exits: w.exits.Load(), Restarts: max(1, starts) - 1, Timeouts: w.timeouts.Load(),
 		Valid: w.valid.Load(), Malformed: w.malformed.Load(), Oversized: w.oversized.Load(), Stale: w.stale.Load(), EventDrops: w.eventDrops.Load()}
@@ -183,6 +193,34 @@ func (w *Worker) flush() {
 	}
 }
 
+// Discontinuity discards partial native slots on a gap before the next chunk.
+func (w *Worker) Discontinuity() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.closed {
+		w.gap()
+	}
+}
+func (w *Worker) gap() {
+	if !w.cfg.Native || w.cfg.Mode == "CW" {
+		return
+	}
+	w.gaps.Add(1)
+	w.flush()
+	// A replacement already pending cannot have consumed any of this queue.
+	if w.id == 0 && w.state != "starting" {
+		return
+	}
+	w.replace()
+}
+func (w *Worker) replace() {
+	w.id = 0
+	w.flush()
+	w.queue = make(chan []byte, cap(w.queue))
+	close(w.changed)
+	w.changed = make(chan struct{})
+}
+
 // Offer copies into worker-owned storage. A changed source replaces the
 // channel so a retiring writer cannot dequeue a new generation's samples.
 func (w *Worker) Offer(src router.Source, data []byte) {
@@ -194,17 +232,14 @@ func (w *Worker) Offer(src router.Source, data []byte) {
 		return
 	}
 	if src.Generation > w.src.Generation {
-		w.id = 0
-		w.flush()
-		w.queue = make(chan []byte, cap(w.queue))
+		w.replace()
 		w.src = src
-		close(w.changed)
-		w.changed = make(chan struct{})
 	}
 	var b []byte
 	select {
 	case b = <-w.free:
 	default:
+		w.gap()
 		w.dropped.Add(1)
 		return
 	}
@@ -216,7 +251,9 @@ func (w *Worker) Offer(src router.Source, data []byte) {
 	select {
 	case w.queue <- b:
 	default:
-		w.evict()
+		if w.evict() {
+			w.gap()
+		}
 		w.queue <- b
 	}
 }

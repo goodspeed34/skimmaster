@@ -9,6 +9,7 @@ type Frame struct {
 	p.Header
 	Payload    []byte
 	Generation uint64
+	Ordinal    uint64 // Local stream order, including frames discarded under pressure.
 	pool       chan *Frame
 }
 
@@ -65,7 +66,7 @@ func (q *queue) read(r *p.Reader, h p.Header, gen uint64, discard *[]byte) error
 		}
 		return err
 	}
-	q.frames.Add(1)
+	ordinal := q.frames.Add(1)
 	q.bytes.Add(uint64(h.Length))
 	if f == nil {
 		q.drops.Add(1)
@@ -73,6 +74,7 @@ func (q *queue) read(r *p.Reader, h p.Header, gen uint64, discard *[]byte) error
 	}
 	f.Header = h
 	f.Generation = gen
+	f.Ordinal = ordinal
 	select {
 	case q.out <- f:
 	default:

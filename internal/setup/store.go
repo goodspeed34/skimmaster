@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
 	"skimmaster/internal/config"
 	"time"
 )
@@ -61,7 +62,9 @@ func Resolve(dir string, c *config.Config) {
 		}
 	}
 	if r := c.Receiver; r != nil {
-		fix(&r.Command)
+		if r.Command != "@bundle" {
+			fix(&r.Command)
+		}
 		fix(&r.File)
 		fix(&r.Host)
 		fix(&r.DLL)

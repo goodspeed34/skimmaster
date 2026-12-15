@@ -92,6 +92,10 @@ func parse(b []byte) (Record, error) {
 		return v, err
 	}
 	switch v.Type {
+	case "decode":
+		if v.Offset != nil && v.Message != nil && strings.TrimSpace(*v.Message) != "" && v.Callsign == "" {
+			return v, nil
+		}
 	case "spot":
 		if strings.TrimSpace(v.Callsign) != "" && v.Offset != nil {
 			return v, nil
@@ -122,7 +126,7 @@ func (s session) decode(b []byte) (Event, error) {
 	}
 	w := s.w
 	e := Event{Instance: w.manager.Instance, ReceiverGeneration: w.manager.ReceiverGeneration, Channel: w.cfg.Channel, Record: v, DecoderID: w.cfg.ID, Mode: w.cfg.Mode, Generation: s.src.Generation, SessionID: s.id, Timestamp: time.Now().UTC(), owner: w}
-	if v.Type == "spot" {
+	if v.Type == "spot" || v.Type == "decode" {
 		if w.cfg.Mode == "CW" {
 			e.RF, err = router.IQHz(w.frequency, *v.Offset)
 		} else {

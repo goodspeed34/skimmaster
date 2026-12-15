@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "receiver": {
+    "mode": "managed",
+    "address": "127.0.0.1:5555",
+    "control_addr": "127.0.0.1:5556",
+    "command": "@bundle",
+    "device": "wav",
+    "file": "08-Dec-2026 080234.573 21.038MHz.wav",
+    "frequency_hz": 21038400,
+    "sample_rate": 96000,
+    "max_clients": 16
+  },
+  "decoders": [
+    {
+      "id": "15m-cw",
+      "name": "15m CW",
+      "mode": "CW",
+      "enabled": true,
+      "input": {
+        "type": "IQ",
+        "frequency_hz": 21035000,
+        "bandwidth_hz": 70000,
+        "sample_rate": 80000
+      }
+    },
+    {
+      "id": "15m-ft8",
+      "name": "15m FT8",
+      "mode": "FT8",
+      "enabled": true,
+      "input": {
+        "type": "AF",
+        "frequency_hz": 21074000,
+        "sideband": "USB",
+        "bandwidth_hz": 3000,
+        "sample_rate": 12000
+      }
+    },
+    {
+      "id": "15m-ft4",
+      "name": "15m FT4",
+      "mode": "FT4",
+      "enabled": true,
+      "input": {
+        "type": "AF",
+        "frequency_hz": 21080000,
+        "sideband": "USB",
+        "bandwidth_hz": 3000,
+        "sample_rate": 12000
+      }
+    },
+    {
+      "id": "15m-wspr",
+      "name": "15m WSPR",
+      "mode": "WSPR",
+      "enabled": true,
+      "input": {
+        "type": "AF",
+        "frequency_hz": 21094600,
+        "sideband": "USB",
+        "bandwidth_hz": 3000,
+        "sample_rate": 12000
+      }
+    }
+  ]
+}

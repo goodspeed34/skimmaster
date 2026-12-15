@@ -9,6 +9,8 @@ import (
 )
 
 type Decoder struct {
+	Adapter       string          `json:"-"`
+	Native        bool            `json:"-"`
 	Name          string          `json:"name,omitempty"`
 	Input         *coverage.Input `json:"input,omitempty"`
 	Channel       string          `json:"-"`
@@ -49,7 +51,11 @@ func validateDecoders(ds []Decoder, streams map[string]bool) error {
 		if d.Mode != "FT4" && d.Mode != "CW" && d.Mode != "FT8" && d.Mode != "SSTV" && d.Mode != "WSPR" {
 			return fmt.Errorf("%s: unsupported mode %q", d.ID, d.Mode)
 		}
-		if strings.TrimSpace(d.Command) == "" || strings.ContainsRune(d.Command, 0) {
+		if d.Command == "" && d.Input != nil && d.Mode != "SSTV" {
+			if len(d.Args) > 0 || d.Mode != "CW" && (d.Input.Rate != 12000 || d.Input.Width > 5500) {
+				return fmt.Errorf("%s: automatic adapters require empty arguments and 12000 Hz audio up to 5500 Hz wide", d.ID)
+			}
+		} else if strings.TrimSpace(d.Command) == "" || strings.ContainsRune(d.Command, 0) {
 			return fmt.Errorf("%s: invalid command", d.ID)
 		}
 		for _, a := range d.Args {

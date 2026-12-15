@@ -20,7 +20,8 @@ import (
 var page string
 
 type wizard struct {
-	mu sync.Mutex
+	mu                sync.Mutex
+	managed, external [2]string
 	Form
 	CSRF                string
 	ticket, cookie, dir string
@@ -31,7 +32,9 @@ type wizard struct {
 }
 
 func newWizard(dir string) *wizard {
-	return &wizard{Form: NewForm(), CSRF: rand.Text(), ticket: rand.Text(), dir: dir, done: make(chan struct{}), tpl: template.Must(template.New("setup").Funcs(template.FuncMap{"inc": func(i int) int { return i + 1 }}).Parse(page))}
+	form := NewForm()
+	form.Dir = dir
+	return &wizard{Form: form, CSRF: rand.Text(), ticket: rand.Text(), dir: dir, done: make(chan struct{}), tpl: template.Must(template.New("setup").Funcs(template.FuncMap{"inc": func(i int) int { return i + 1 }}).Parse(page))}
 }
 func same(a, b string) bool { return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func (w *wizard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
@@ -86,12 +89,44 @@ func (w *wizard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		fields := append([][]Field{w.Fields}, w.Rows...)
 		for i, row := range fields {
 			for j := range row {
+				if i > 0 && j == 0 && !r.PostForm.Has(fmt.Sprintf("v%d_0", i)) {
+					row[j].Value = "false"
+					continue
+				}
+				if i == 0 && !r.PostForm.Has(fmt.Sprintf("v0_%d", j)) {
+					continue
+				}
 				row[j].Value = strings.TrimSpace(r.PostForm.Get(fmt.Sprintf("v%d_%d", i, j)))
 			}
 		}
 		action := r.PostForm.Get("action")
 		w.Message = ""
+		if w.Source() == "extio" {
+			old := w.Fields[10].Value
+			name := r.PostForm.Get("plugin")
+			if strings.HasPrefix(action, "plugin-") {
+				name = strings.TrimPrefix(action, "plugin-")
+			}
+			w.selectPlugin(name)
+			if old != w.Fields[10].Value || action == "refresh" || strings.HasPrefix(action, "plugin-") {
+				w.probePlugin(r.Context())
+			} else {
+				w.Gain = r.PostForm.Get("gain")
+				w.AGC = r.PostForm.Get("agc")
+			}
+		}
+		if strings.HasPrefix(action, "source-") {
+			w.Switch(strings.TrimPrefix(action, "source-"))
+		}
 		switch action {
+		case "test":
+			w.Message = w.Form.test(r.Context())
+		case "clear":
+			w.Rows = nil
+		case "pick":
+			if len(w.Rows) < 128 && !w.choose(r.PostForm.Get("decoder")) {
+				w.Message = "Select an installed decoder"
+			}
 		case "add":
 			if len(w.Rows) < 128 {
 				w.add()
@@ -139,7 +174,7 @@ func Web(ctx context.Context, dir, addr string) error {
 	}
 	w := newWizard(dir)
 	fmt.Fprintf(os.Stderr, "Setup http://%s/setup\nOne-time token %s\n", l.Addr(), w.ticket)
-	srv := http.Server{Handler: w, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
+	srv := http.Server{Handler: w, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(l) }()
 	select {
@@ -157,4 +192,12 @@ func Web(ctx context.Context, dir, addr string) error {
 	}
 	<-done
 	return nil
+}
+func (w *wizard) Installed(key string) bool {
+	for _, c := range w.Choices {
+		if c.Key == key {
+			return true
+		}
+	}
+	return false
 }
