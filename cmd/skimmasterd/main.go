@@ -45,6 +45,7 @@ func main() {
 	diag := flag.Bool("diag", false, "query running loopback daemon health")
 	list := flag.Bool("list-decoders", false, "inspect local decoder files")
 	verify := flag.Bool("verify-decoders", false, "probe local adapter capabilities")
+	machine := flag.Bool("json", false, "emit all live decoder events as NDJSON instead of readable console lines")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -156,6 +157,18 @@ func main() {
 			}
 		}()
 	}
+	changes := make(chan config.Config, 1)
+	schedules := make(chan config.Config, 1)
+	if ui != nil && online {
+		host, _, _ := net.SplitHostPort(cfg.WebAddr)
+		if net.ParseIP(host).IsLoopback() {
+			editor, err := setup.Editor(*path, dir, changes, setup.Scheduler{Updates: schedules, Current: ui.Scheduler})
+			if err != nil {
+				log.Fatal(err)
+			}
+			ui.SetEditor(editor)
+		}
+	}
 	reporters, e := sinks.New(cfg.Sinks)
 	if e != nil {
 		log.Fatal(e)
@@ -179,7 +192,7 @@ func main() {
 				if client == nil {
 					return "Switching profile"
 				}
-				return fmt.Sprintf("Spy Server %s\n%+v", client.State(), client.Stats())
+				return fmt.Sprintf("Spy Server %s\n%+v", client.State(), frameSummary(client.Stats()))
 			}, stop)
 			if e != nil {
 				return e
@@ -188,7 +201,34 @@ func main() {
 				output = io.Discard
 			}
 		}
-		return scheduled(parent, cfg, plan, ui, reporters, &active, output)
+		if !*machine {
+			output = console{output}
+		}
+		lifetime := stationLifetime{updates: schedules}
+		for {
+			child, cancel := context.WithCancel(parent)
+			finished := make(chan error, 1)
+			go func() { finished <- lifetime.run(child, cfg, plan, ui, reporters, &active, output) }()
+			select {
+			case err := <-finished:
+				cancel()
+				return err
+			case next := <-changes:
+				cancel()
+				<-finished
+				active.Store(nil)
+				if parent.Err() != nil {
+					return nil
+				}
+				cfg = next
+				var err error
+				plan, err = cfg.Plan("")
+				if err != nil {
+					return err
+				}
+				log.Print("Station settings applied. Restarting reception.")
+			}
+		}
 	}
 	if cfg.WebAddr == "" {
 		err = acquire(ctx)
@@ -239,7 +279,7 @@ func serve(parent context.Context, c *spyclient.Client, m *worker.Manager, out i
 		case err := <-done:
 			cancel()
 			wg.Wait()
-			log.Printf("final stats %+v", c.Stats())
+			log.Print("Final ", frameSummary(c.Stats()))
 			select {
 			case outputErr := <-output:
 				if outputErr != nil {
@@ -250,9 +290,12 @@ func serve(parent context.Context, c *spyclient.Client, m *worker.Manager, out i
 			}
 			return err
 		case <-ticker.C:
-			log.Printf("stats %+v", c.Stats())
+			log.Print(frameSummary(c.Stats()))
 			for _, w := range m.Workers {
-				log.Printf("worker %+v", w.Stats())
+				s := w.Stats()
+				if s.Dropped+s.EventDrops+s.Timeouts > 0 {
+					log.Printf("%s | %d sample drops, %d event drops, %d write timeouts", plain(s.ID), s.Dropped, s.EventDrops, s.Timeouts)
+				}
 			}
 		}
 	}

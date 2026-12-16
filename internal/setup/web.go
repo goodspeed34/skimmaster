@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"skimmaster/internal/webui"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,9 @@ var page string
 type wizard struct {
 	mu                sync.Mutex
 	managed, external [2]string
+	Copies            int
+	Band              string
+	Advanced          bool
 	Form
 	CSRF                string
 	ticket, cookie, dir string
@@ -34,16 +38,20 @@ type wizard struct {
 func newWizard(dir string) *wizard {
 	form := NewForm()
 	form.Dir = dir
-	return &wizard{Form: form, CSRF: rand.Text(), ticket: rand.Text(), dir: dir, done: make(chan struct{}), tpl: template.Must(template.New("setup").Funcs(template.FuncMap{"inc": func(i int) int { return i + 1 }}).Parse(page))}
+	return &wizard{Form: form, Copies: 2, Band: "20m", CSRF: rand.Text(), ticket: rand.Text(), dir: dir, done: make(chan struct{}), tpl: template.Must(template.New("setup").Funcs(template.FuncMap{"bands": bands, "inc": func(i int) int { return i + 1 }}).Parse(page))}
 }
 func same(a, b string) bool { return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func (w *wizard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	h := out.Header()
 	h.Set("Cache-Control", "no-store")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	host, _, _ := net.SplitHostPort(r.Host)
 	if !net.ParseIP(host).IsLoopback() && host != "localhost" {
 		http.Error(out, "loopback only", 403)
+		return
+	}
+	if r.Method == "GET" && r.URL.Path == "/assets/station.css" {
+		webui.StationStyles(out, r)
 		return
 	}
 	if r.URL.Path == "/" {
@@ -86,6 +94,7 @@ func (w *wizard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		w.cookie = rand.Text()
 		http.SetCookie(out, &http.Cookie{Name: "station_setup", Value: w.cookie, Path: "/setup", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	} else {
+		before := w.Modes()
 		fields := append([][]Field{w.Fields}, w.Rows...)
 		for i, row := range fields {
 			for j := range row {
@@ -100,7 +109,23 @@ func (w *wizard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			}
 		}
 		action := r.PostForm.Get("action")
+		if r.PostForm.Has("mode-selection") {
+			for _, m := range before {
+				checked := r.PostForm.Has("mode-" + m.Label)
+				if checked != (m.Value != "0") {
+					for _, row := range w.Rows {
+						if row[2].Value == m.Label {
+							row[0].Value = strconv.FormatBool(checked)
+						}
+					}
+				}
+			}
+		}
 		w.Message = ""
+		if n, err := strconv.Atoi(r.PostForm.Get("copies")); err == nil && n >= 1 && n <= 3 {
+			w.Copies = n
+		}
+		w.Advanced = action == "pick" || action == "add" || strings.HasPrefix(action, "copy-") || strings.HasPrefix(action, "remove-")
 		if w.Source() == "extio" {
 			old := w.Fields[10].Value
 			name := r.PostForm.Get("plugin")
@@ -119,6 +144,19 @@ func (w *wizard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			w.Switch(strings.TrimPrefix(action, "source-"))
 		}
 		switch action {
+		case "band":
+			for _, b := range bands() {
+				if b.Band == r.PostForm.Get("band") {
+					w.Band = b.Band
+					w.Fields[5].Value = mhz(b.Input.Frequency)
+					break
+				}
+			}
+		case "modes":
+			for _, row := range w.Rows {
+				row[0].Value = strconv.FormatBool(r.PostForm.Has("mode-" + row[2].Value))
+			}
+			w.Message = "Mode choices updated. Preview settings before starting."
 		case "test":
 			w.Message = w.Form.test(r.Context())
 		case "clear":
@@ -133,10 +171,11 @@ func (w *wizard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			}
 		case "preview", "save":
 			c, err := w.build()
+			c.CWCopies = w.Copies
 			if err != nil {
 				w.Message = err.Error()
 			} else if action == "preview" {
-				w.Message = preview(c)
+				w.Message = coverageSummary(c)
 			} else if err = Save(w.dir, c); err != nil {
 				w.Message = err.Error()
 			} else {
@@ -200,4 +239,23 @@ func (w *wizard) Installed(key string) bool {
 		}
 	}
 	return false
+}
+
+func (w *wizard) Modes() []Field {
+	var out []Field
+	for _, mode := range []string{"CW", "FT8", "FT4", "WSPR", "SSTV"} {
+		n, on := 0, 0
+		for _, row := range w.Rows {
+			if row[2].Value == mode {
+				n++
+				if row[0].Value == "true" {
+					on++
+				}
+			}
+		}
+		if n > 0 {
+			out = append(out, Field{mode, strconv.Itoa(on)})
+		}
+	}
+	return out
 }

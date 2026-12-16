@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"cmp"
 	"fmt"
 	"skimmaster/internal/diagnostics"
 	"skimmaster/internal/noise"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"skimmaster/internal/config"
+	"skimmaster/internal/cwspots"
 	"skimmaster/internal/spyclient"
 	"skimmaster/internal/worker"
 )
@@ -48,6 +50,7 @@ type decoder struct {
 	samples                     ring[float64]
 }
 type StateStore struct {
+	cw                            []worker.Event
 	messages                      ring[Row]
 	channels                      []Row
 	receiver                      string
@@ -56,7 +59,8 @@ type StateStore struct {
 	frequency                     string
 	ids                           []string
 	dec                           map[string]*decoder
-	spots                         ring[Spot]
+	spots, other                  ring[Spot]
+	calls                         cwspots.Book[Spot]
 	profile                       schedule.Decision
 	listener, auth, limits        string
 	address, sideband, transition string
@@ -74,21 +78,30 @@ type ConnectionSnapshot struct {
 	SinkDrops    uint64
 }
 type Snapshot struct {
-	Messages              []Row
-	Channels              []Row
-	Spots, Workers, Noise []Row
-	Status                map[string]string
+	CW, CWSpots    []Row
+	Messages       []Row
+	Channels       []Row
+	Spots          []Row `json:"-"` // exact-frequency history for export inspection
+	StationLog     []Row `json:"Spots"`
+	Workers, Noise []Row
+	Status         map[string]string
 }
 
 func NewState(cfg config.Config) *StateStore {
-	s := &StateStore{messages: ring[Row]{data: make([]Row, 0, 200)}, start: time.Now(), frequency: frequency(int64(cfg.Frequency)), dec: map[string]*decoder{}, profile: schedule.Decision{Profile: "base", Mode: "manual"}, address: cfg.Address, sideband: cfg.Sideband, window: cfg.DedupWindow.Duration, spots: ring[Spot]{data: make([]Spot, 0, MaxRecords)}}
+	s := &StateStore{messages: ring[Row]{data: make([]Row, 0, 200)}, start: time.Now(), frequency: frequency(int64(cfg.Frequency)), dec: map[string]*decoder{}, profile: schedule.Decision{Profile: "base", Mode: "manual"}, address: cfg.Address, sideband: cfg.Sideband, window: cfg.DedupWindow.Duration, other: ring[Spot]{data: make([]Spot, 0, MaxRecords)}, spots: ring[Spot]{data: make([]Spot, 0, MaxRecords)}}
 	for _, d := range cfg.Decoders {
 		s.ids = append(s.ids, d.ID)
 		state := "disabled"
 		if d.Enabled {
 			state = "stopped"
 		}
-		s.dec[d.ID] = &decoder{stats: worker.Stats{ID: d.ID, State: state, Capacity: d.QueueCapacity}, mode: d.Mode, stream: d.Stream(), samples: ring[float64]{data: make([]float64, 0, 120)}}
+		s.dec[d.ID] = &decoder{stats: worker.Stats{ID: d.ID, State: state, Capacity: d.QueueCapacity}, mode: d.Mode, stream: d.Stream()}
+		// Occupied digital passbands do not measure background noise.
+		switch d.Mode {
+		case "FT8", "FT4", "WSPR":
+		default:
+			s.dec[d.ID].samples.data = make([]float64, 0, 120)
+		}
 		if d.Input != nil {
 			x := s.dec[d.ID]
 			x.channel = d.Channel
@@ -135,6 +148,23 @@ func (s *StateStore) apply(e worker.Event) (Row, Row) {
 		return nil, nil
 	}
 	d.advance(e.SessionID)
+	if e.Mode == "CW" && e.Type == "decode" && e.Message != nil && e.Offset != nil {
+		// One latest text strip per track. Bound external decoder text, too.
+		text := []rune(*e.Message)
+		tail := string(text[max(0, len(text)-256):])
+		e.Message = &tail
+		for i, v := range s.cw {
+			if v.DecoderID == e.DecoderID && v.Track == e.Track && (v.Track != 0 || v.RF == e.RF) {
+				s.cw = slices.Delete(s.cw, i, i+1)
+				break
+			}
+		}
+		if len(s.cw) == 200 {
+			s.cw = slices.Delete(s.cw, 0, 1)
+		}
+		// Never retain the event's worker owner or its buffer pool.
+		s.cw = append(s.cw, worker.Event{DecoderID: e.DecoderID, SessionID: e.SessionID, RF: e.RF, Timestamp: e.Timestamp, Record: worker.Record{Message: e.Message, Offset: e.Offset, SNR: e.SNR, WPM: e.WPM, Track: e.Track}})
+	}
 	row := decodedRow(e)
 	if row != nil {
 		s.messages.push(row)
@@ -150,7 +180,7 @@ func (s *StateStore) apply(e worker.Event) (Row, Row) {
 			d.message = *e.Message
 		}
 	case "noise":
-		if e.DB != nil {
+		if e.DB != nil && d.samples.data != nil {
 			d.samples.push(*e.DB)
 			d.last = utc
 		}
@@ -175,21 +205,55 @@ func str(v any) string                                      { return fmt.Sprint(
 func (s *StateStore) Snapshot() Snapshot {
 	s.mu.RLock()
 	spots := s.spots.recent()
+	calls, other := s.calls.Snapshot(), s.other.recent()
 	profile, freq, addr, side, stage := s.profile, s.frequency, s.address, s.sideband, s.transition
 	listener, auth, limits := s.listener, s.auth, s.limits
 	var dropped, events uint64
 	receiver := s.receiver
-	out := Snapshot{Messages: s.messages.recent(), Channels: s.channels, Spots: []Row{}, Workers: []Row{}, Noise: []Row{}}
+	var tracks []worker.Event
+	for _, v := range s.cw {
+		if d := s.dec[v.DecoderID]; d != nil && v.SessionID == d.session && time.Since(v.Timestamp) < 15*time.Second {
+			tracks = append(tracks, v)
+		}
+	}
+	out := Snapshot{CW: []Row{}, CWSpots: []Row{}, Messages: s.messages.recent(), Channels: s.channels, Spots: []Row{}, Workers: []Row{}, Noise: []Row{}}
 	c := s.conn
 	copies := make([]decoder, 0, len(s.ids))
 	for _, id := range s.ids {
 		d := *s.dec[id]
-		d.samples.data = d.samples.recent()
+		if d.samples.data != nil {
+			d.samples.data = d.samples.recent()
+		}
 		copies = append(copies, d)
 	}
 	s.mu.RUnlock()
+	for i, row := range out.Messages {
+		if len(row) == 7 {
+			out.Messages[i] = append(slices.Clone(row), "—", "—", "—")
+		}
+	}
+	slices.SortFunc(tracks, func(a, b worker.Event) int { return cmp.Compare(a.RF, b.RF) })
+	for _, v := range tracks {
+		out.CW = append(out.CW, Row{frequency(v.RF), number(v.SNR), number(v.WPM), *v.Message, v.Timestamp.UTC().Format("15:04:05"), str(*v.Offset), v.DecoderID})
+	}
 	for _, p := range spots {
 		out.Spots = append(out.Spots, p.row())
+	}
+	// Merge by discovery time, keeping repeated CW reports in their original position.
+	out.StationLog = make([]Row, 0, min(MaxRecords, len(calls)+len(other)))
+	for _, entry := range calls {
+		r := entry.Latest.cwRow(entry.Hits)
+		out.CWSpots = append(out.CWSpots, r)
+		for len(other) > 0 && len(out.StationLog) < MaxRecords && other[0].UTC.After(entry.First) {
+			out.StationLog = append(out.StationLog, other[0].row())
+			other = other[1:]
+		}
+		if len(out.StationLog) < MaxRecords {
+			out.StationLog = append(out.StationLog, r)
+		}
+	}
+	for _, p := range other[:min(len(other), MaxRecords-len(out.StationLog))] {
+		out.StationLog = append(out.StationLog, p.row())
 	}
 	var alerts []string
 	active := 0
@@ -201,6 +265,9 @@ func (s *StateStore) Snapshot() Snapshot {
 			active++
 		}
 		out.Workers = append(out.Workers, Row{w.ID, d.mode, d.stream, w.State, str(w.PID), str(w.Generation), str(w.SessionID), fmt.Sprintf("%d/%d", w.Queued, w.Capacity), str(w.Received), str(w.Written), str(w.Dropped), str(w.Restarts), str(w.Timeouts), d.message, w.LastStderr, fmt.Sprintf("%.2f%%", diagnostics.Percent(w.Dropped, w.Received)), str(w.Valid), str(w.WrittenBytes), d.requested, d.coverage, str(w.CompletedSlots), str(w.SkippedSlots), str(w.Gaps)})
+		if d.samples.data == nil {
+			continue
+		}
 		a := d.samples.data
 		result := noise.Analyze(a)
 		if result.State == "spike" || result.State == "elevated" {
@@ -265,5 +332,12 @@ func decodedRow(e worker.Event) Row {
 	default:
 		return nil
 	}
-	return Row{e.Timestamp.UTC().Format("01-02 15:04:05"), e.Mode, frequency(e.RF), str(*e.Offset), number(e.SNR), *e.Message, e.DecoderID}
+	dt, slot := "—", "—"
+	if e.DT != nil {
+		dt = fmt.Sprintf("%+.2f", *e.DT)
+	}
+	if e.SlotMS > 0 {
+		slot = time.UnixMilli(e.SlotMS).UTC().Format("15:04:05.0")
+	}
+	return Row{e.Timestamp.UTC().Format("01-02 15:04:05"), e.Mode, frequency(e.RF), str(*e.Offset), number(e.SNR), *e.Message, e.DecoderID, dt, number(e.Drift), slot}
 }

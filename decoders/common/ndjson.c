@@ -58,7 +58,7 @@ void spot(const char *call, double hz, double snr, double wpm) {
   emit(b);
 }
 // A decode with no reliable transmitter belongs in Messages only.
-void decoded(const char *call, double hz, double snr, const char *message) {
+void decoded(const char *call, double hz, double snr, double dt, double drift, const char *message) {
   if (!message || !*message || !isfinite(hz) || fabs(hz) > 1e8)
     return;
   char text[257], record[512], level[48] = "", identity[64] = "";
@@ -78,8 +78,18 @@ void decoded(const char *call, double hz, double snr, const char *message) {
     snprintf(identity, sizeof identity, ",\"callsign\":\"%s\"", call);
   if (isfinite(snr) && fabs(snr) < 200)
     snprintf(level, sizeof level, ",\"snr_db\":%.1f", snr);
+  extern int64_t slot_ms;
+  char timing[128] = "";
+  if (isfinite(dt))
+    snprintf(timing, sizeof timing, ",\"dt_s\":%.3f", dt);
+  if (isfinite(drift))
+    snprintf(timing + strlen(timing), sizeof timing - strlen(timing),
+             ",\"drift_hz\":%.1f", drift);
+  if (slot_ms)
+    snprintf(timing + strlen(timing), sizeof timing - strlen(timing),
+             ",\"slot_ms\":%lld", (long long)slot_ms);
   snprintf(record, sizeof record,
-           "{\"type\":\"%s\"%s,\"offset_hz\":%ld%s,\"message\":\"%s\"}",
-           *identity ? "spot" : "decode", identity, lround(hz), level, text);
+           "{\"type\":\"%s\"%s,\"offset_hz\":%ld%s%s,\"message\":\"%s\"}",
+           *identity ? "spot" : "decode", identity, lround(hz), level, timing, text);
   emit(record);
 }

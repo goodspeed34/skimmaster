@@ -268,19 +268,10 @@ func (f *Form) build() (config.Config, error) {
 }
 func preview(c config.Config) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s · %d Hz / %d S/s · %s", c.Receiver.Mode, c.Address, c.Frequency, c.Receiver.Rate, c.WebAddr)
-	keys := map[coverage.Input]bool{}
-	for _, d := range c.Decoders {
-		state := d.Input.Match(c.Frequency, c.Receiver.Rate)
-		if !d.Enabled {
-			state = "disabled"
-		}
-		if state == "in range" {
-			keys[*d.Input] = true
-		}
-		fmt.Fprintf(&b, "\n%s %s · %s", d.Name, d.Input, state)
+	b.WriteString(coverageSummary(c))
+	for _, d := range (draft{Config: c, Ready: true}).Entries() {
+		fmt.Fprintf(&b, "\n%s · %s · %s MHz · %s MHz", d.Decoder.Name, d.Band, d.Center, d.Span)
 	}
-	fmt.Fprintf(&b, "\n%d channels including FFT", len(keys)+1)
 	return b.String()
 }
 func CLI(dir string, in io.Reader, out io.Writer) error {

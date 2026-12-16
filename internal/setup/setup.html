@@ -1,8 +1,9 @@
-<!doctype html><html><head><title>Skim Master · Setup</title><style>body{font:13px Tahoma,"Microsoft YaHei",sans-serif;background:#e3e8ec;color:#182e43;margin:2%}h1,h2{font-size:15px;background:#24445f;color:white;padding:6px}fieldset{background:white;border:1px solid #81929e}label{display:inline-grid;padding:4px}input,select,button{font:inherit;border:1px solid #81929e;padding:4px}button{background:#dae6ee;margin:5px}td{border-bottom:1px solid #c3ccd2}pre{white-space:pre-wrap}summary{cursor:pointer;padding:6px;font-weight:bold}table{width:100%;border-collapse:collapse;background:white}th{background:#cddce8;text-align:left}th,td{padding:4px;border:1px solid #a8bac8}tr:nth-child(even){background:#edf3f7}button{cursor:pointer}button:hover{background:#bed7e9}pre{background:#fff6d7}details{background:white}select{max-width:310px}.sources{display:flex;flex-wrap:wrap;background:#cad6df;border:1px solid #81929e}.sources button{margin:0;padding:8px 14px;border:0;border-right:1px solid #81929e}.sources [aria-pressed=true],.primary{background:#155772;color:white;font-weight:bold}.primary:hover{background:#24445f}.receiver{display:grid;grid-template-columns:1fr minmax(220px,28%);background:white;border:1px solid #81929e}.receiver>div,.receiver aside{padding:12px}.receiver aside{background:#f1f5f8;border-left:1px solid #81929e}.receiver input{max-width:90vw}.receiver label{gap:4px}.receiver p{line-height:1.5;margin:6px 4px}.receiver summary{border-top:1px solid #ccd7de;margin-top:10px}.receiver code{overflow-wrap:anywhere}pre{max-height:200px;overflow:auto;padding:8px}pre:empty{display:none}@media(max-width:760px){.receiver{display:block}}</style></head><body><h1>SKIM MASTER · Station setup</h1><form method="post" action="/setup"><input type="hidden" name="csrf" value="{{.CSRF}}">{{if not .Auth}}<label>One-time token from the daemon terminal<input type="password" name="ticket" required></label><button>Unlock setup</button>{{else}}
-<h2>1 · Receiver</h2>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Station setup · Skim Master</title><link rel="stylesheet" href="/assets/station.css"></head><body><header><div><strong>SKIM MASTER</strong>First run</div></header><main><h1>Station setup</h1><form method="post" action="/setup"><input type="hidden" name="csrf" value="{{.CSRF}}">{{if not .Auth}}<p class="intro">Welcome. Keep the terminal open and paste the one-time token printed after the setup address. It unlocks this station on this computer.</p><div class="tools pad"><label>One-time token from the daemon terminal<input type="password" name="ticket" required></label><button>Unlock setup</button></div>{{else}}
+<p class="intro">Choose a radio or recording, select the signals you want, then review what the receiver can hear. The test tone checks your installation without hardware. It will not produce callsigns.</p>
+<details class="frame" open><summary>1 · Receiver</summary>
 {{$dev:=.Source}}
 <button hidden name="action" value="preview">Preview</button><nav class="sources">{{range .Sources}}<button name="action" value="source-{{.ID}}" aria-pressed="{{eq $dev .ID}}">{{.Label}}</button>{{end}}</nav>
-<section class="receiver"><div>
+<section class="receiver"><div class="pad">
 {{if eq $dev "wav"}}<label>IQ recording on this computer<input name="v0_8" size="55" placeholder="Full WAV path or filename in station directory" value="{{(index .Fields 8).Value}}"></label>
 {{else if eq $dev "extio"}}{{$plugins:=.Plugins}}{{$dll:=(index .Fields 10).Value}}
 <strong>ExtIO radio</strong><input type="hidden" name="plugin" value="{{if $dll}}{{range $plugins}}{{if eq .Path $dll}}{{.Name}}{{end}}{{end}}{{end}}">
@@ -15,28 +16,42 @@
 <p>Place trusted plugin DLLs and matching easyspyserv-extio32.exe or easyspyserv-extio64.exe in <code>{{.Folder}}</code>.</p>
 {{else if eq $dev "rtl_tcp"}}<label>RTL server<input name="v0_9" placeholder="127.0.0.1:1234" value="{{(index .Fields 9).Value}}"></label>
 {{else if eq $dev "external"}}<label>Spy Server address<input name="v0_3" value="{{(index .Fields 3).Value}}"></label>{{end}}
-<label>Center frequency<input name="v0_5" value="{{(index .Fields 5).Value}}"></label>
+{{if ne $dev "wav"}}<div class="tools"><label>HF band<select name="band">{{range bands}}<option {{if eq $.Band .Band}}selected{{end}}>{{.Band}}</option>{{end}}</select></label><button name="action" value="band">Tune to Morse segment</button></div>{{end}}
+<div class="fields"><label>Center frequency<input name="v0_5" value="{{(index .Fields 5).Value}}"></label>
 {{if and (eq $dev "extio") .Caps.Rates}}<label>Sample rate<select name="v0_6">{{range .Caps.Rates}}<option value="{{.Value}}" {{if eq (index $.Fields 6).Value .Value}}selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{else if ne $dev "wav"}}<label>Sample rate<input name="v0_6" value="{{(index .Fields 6).Value}}"></label>{{end}}
-<details><summary>Advanced settings · network, console and schedule</summary>
-{{range $j,$x:=.Fields}}{{if or (and (ne $dev "external") (or (eq $j 1) (eq $j 3))) (eq $j 4) (eq $j 7) (ge $j 12)}}<label>{{$x.Label}}<input name="v0_{{$j}}" value="{{$x.Value}}"></label>{{end}}{{end}}</details>
-</div><aside><strong>{{if eq $dev "tone"}}No hardware required{{else if eq $dev "external"}}Use a running server{{else if eq $dev "wav"}}WAV / RF64 playback{{else}}Live reception{{end}}</strong>
+</div><p>Enter a frequency such as <b>14.1 MHz</b> or <b>7100 kHz</b>. A number without units means Hz. {{if ne $dev "wav"}}The sample rate controls how much of the band you can hear at once. Start with the suggested rate.{{end}}</p>
+<details class="help"><summary>Advanced settings · network and console</summary>
+<p>Leave local addresses and ports unchanged unless another program uses them. Clients sets the maximum number of simultaneous channels. After setup, open Scheduler to set weekly tuning times.</p>
+<div class="fields">{{range $j,$x:=.Fields}}{{if or (and (ne $dev "external") (or (eq $j 1) (eq $j 3))) (eq $j 4) (eq $j 7) (and (ge $j 12) (lt $j 14))}}<label>{{$x.Label}}<input name="v0_{{$j}}" value="{{$x.Value}}"></label>{{end}}{{end}}</div></details>
+</div><aside class="pad"><strong>{{if eq $dev "tone"}}No hardware required{{else if eq $dev "external"}}Use a running server{{else if eq $dev "wav"}}WAV / RF64 playback{{else}}Live reception{{end}}</strong>
 <p>{{if eq $dev "wav"}}Enter the recorded center frequency. Setup reads the sample rate from the file.{{else if eq $dev "tone"}}Use the built-in tone to check connectivity. No real calls are expected.{{else if eq $dev "external"}}Enter the expected tuning for coverage preview. Test checks the current server without retuning it.{{else}}Use a sample rate your radio supports. Close other applications using this receiver before testing.{{end}}</p>
 <button class="primary" name="action" value="test">Test receiver</button> No settings saved
-</aside></section><pre role="status">{{.Message}}</pre>
-<h2>2 · Decoder presets</h2>
-{{if .Choices}}<label>Installed decoder<select name="decoder">{{range .Choices}}<option value="{{.Key}}">{{.Label}}</option>{{end}}</select></label>
+</aside></section></details><pre id="result" role="status">{{.Message}}</pre>
+<details class="frame" open><summary>2 · Decoder presets</summary><div class="pad">
+<p>CW reads Morse code. FT8 and FT4 decode digital contacts. WSPR listens for beacons. Presets on other bands will wait until you tune there.</p>
+{{if .Rows}}<div class="tools"><input type="hidden" name="mode-selection" value="1">{{range .Modes}}<label><span><input type="checkbox" name="mode-{{.Label}}" {{if ne .Value "0"}}checked{{end}}> {{.Label}} · {{.Value}} enabled</span></label>{{end}}<button name="action" value="modes">Use these modes on all bands</button></div>{{end}}
+<div class="pair"><label>Bundled CW callsign confirmation<select name="copies"><option value="1" {{if eq .Copies 1}}selected{{end}}>Fast · one copy</option><option value="2" {{if eq .Copies 2}}selected{{end}}>Balanced · two copies</option><option value="3" {{if eq .Copies 3}}selected{{end}}>Strict · three copies</option></select></label>
+<p>More matching copies reduce false spots but may miss short calls. This does not hide live Morse text.</p></div>
+<details class="help" {{if or .Advanced (not .Rows)}}open{{end}}><summary>Individual presets and custom decoders · {{len .Rows}} configured</summary>
+<p>Frequency is the dial position for audio modes and the middle of the listening range for CW. Width controls the filter. Keep the default rates unless the decoder requires another one.</p>
+<div class="tools">{{if .Choices}}<label>Installed decoder<select name="decoder">{{range .Choices}}<option value="{{.Key}}">{{.Label}}</option>{{end}}</select></label>
 <button name="action" value="pick">Add selected decoder</button>
 {{else}}<p>No compatible adapters found. Install trusted executables in decoders/local beside skimmasterd and reopen setup.</p>{{end}}
-<button name="action" value="clear">Clear presets</button><button name="action" value="preview">Preview coverage</button>
+<button name="action" value="clear">Clear presets</button><button name="action" value="preview">Preview settings</button>
 
-<table><thead><tr><th>Use</th><th>Name</th><th>Decoder</th><th>Frequency</th><th>Side</th><th>Width</th><th>Rate</th><th>Actions</th></tr></thead>
+</div>
+<div class="presets">
+<div class="head"><span>Use</span><div class="columns"><span>Decoder</span><span>Band</span><span>Mode</span><span>Center / dial · MHz</span><span>Listening span · MHz</span><span></span></div></div>
 {{range $i,$row:=.Rows}}{{$n:=inc $i}}{{$mode:=(index $row 2).Value}}{{$cmd:=(index $row 3).Value}}
-<tr><td><input type="checkbox" name="v{{$n}}_0" value="true" {{if eq (index $row 0).Value "true"}}checked{{end}}></td>
-<td><input size="13" name="v{{$n}}_1" value="{{(index $row 1).Value}}"></td>
-<td>{{if $.Installed $cmd}}<select name="v{{$n}}_3">{{range $.Choices}}{{if eq .Mode $mode}}<option value="{{.Key}}" {{if eq .Key $cmd}}selected{{end}}>{{.Label}}</option>{{end}}{{end}}</select>
+<div class="preset">
+<input type="checkbox" aria-label="Enable {{(index $row 1).Value}}" name="v{{$n}}_0" value="true" {{if eq (index $row 0).Value "true"}}checked{{end}}>
+<details><summary class="columns"><b>{{(index $row 1).Value}}</b>{{with $.Listening $row}}<span>{{.Band}}</span><span>{{$mode}} {{(index $row 6).Value}}</span><span class="num center">{{.Center}}</span><span class="num span">{{.Span}}</span>{{end}}<span class="arrow"></span></summary>
+<div class="fields edit">
+<label>Name<input name="v{{$n}}_1" value="{{(index $row 1).Value}}"></label>
+{{if $.Installed $cmd}}<label>Decoder<select name="v{{$n}}_3">{{range $.Choices}}{{if eq .Mode $mode}}<option value="{{.Key}}" {{if eq .Key $cmd}}selected{{end}}>{{.Label}}</option>{{end}}{{end}}</select></label>
 {{range $j,$x:=$row}}{{if or (eq $j 2) (eq $j 4) (eq $j 9)}}<input type="hidden" name="v{{$n}}_{{$j}}" value="{{$x.Value}}">{{end}}{{end}}
-{{else}}{{range $j,$x:=$row}}{{if or (eq $j 2) (eq $j 3) (eq $j 4) (eq $j 9)}}<label>{{$x.Label}}<input name="v{{$n}}_{{$j}}" value="{{$x.Value}}"></label>{{end}}{{end}}{{end}}</td>
-{{range $j,$x:=$row}}{{if and (ge $j 5) (le $j 8)}}<td><input size="10" name="v{{$n}}_{{$j}}" value="{{$x.Value}}"></td>{{end}}{{end}}
-<td><button name="action" value="copy-{{$i}}">Duplicate</button><button name="action" value="remove-{{$i}}">Remove</button></td></tr>{{end}}</table>
-<details><summary>Custom programs</summary><button name="action" value="add">Add by executable path</button></details>
-<button name="action" value="preview">Preview coverage</button><button name="action" value="save">Save and start</button>{{end}}</form></body></html>
+{{else}}{{range $j,$x:=$row}}{{if or (eq $j 2) (eq $j 3) (eq $j 4) (eq $j 9)}}<label>{{$x.Label}}<input name="v{{$n}}_{{$j}}" value="{{$x.Value}}"></label>{{end}}{{end}}{{end}}
+{{range $j,$x:=$row}}{{if and (ge $j 5) (le $j 8)}}{{if and (eq $j 6) (eq $mode "CW")}}<input type="hidden" name="v{{$n}}_6" value="">{{else}}<label>{{$x.Label}}<input name="v{{$n}}_{{$j}}" value="{{$x.Value}}"></label>{{end}}{{end}}{{end}}
+<div class="tools"><button name="action" value="copy-{{$i}}">Duplicate</button><button name="action" value="remove-{{$i}}">Remove</button></div></div></details></div>{{end}}</div>
+<details class="help"><summary>Custom programs</summary><button name="action" value="add">Add by executable path</button></details></details></div></details>
+<div class="actions"><span>Review the selected presets and receiver span before starting.</span><button name="action" value="preview">Preview settings</button><button class="primary" name="action" value="save">Save and start</button></div>{{end}}</form></main></body></html>

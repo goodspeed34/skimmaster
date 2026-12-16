@@ -30,6 +30,7 @@ import (
 var files embed.FS
 
 type Server struct {
+	editor     http.Handler
 	control    atomicControl
 	token      string
 	exports    chan struct{}
@@ -48,6 +49,7 @@ type Server struct {
 type page struct {
 	Map                                          geography
 	HideOutside, RunningOnly                     bool
+	Editable                                     bool
 	WorkerTotal                                  int
 	Token                                        string
 	Title, Address, Frequency, Sideband, Streams string
@@ -79,6 +81,11 @@ func arguments(args []string) string {
 func display(cfg config.Config) page {
 	v := page{Address: cfg.Address, Frequency: frequency(int64(cfg.Frequency)), Sideband: cfg.Sideband, Streams: strings.Join(cfg.Streams, " · ")}
 	v.Settings = []Row{{"Spy Server", cfg.Address}, {"Carrier", v.Frequency + " kHz"}, {"Sideband", cfg.Sideband}, {"Streams", v.Streams}, {"IQ / AF format", cfg.IQFormat + " / " + cfg.AFFormat}, {"Audio rate", str(cfg.AFRate) + " Hz"}, {"Queues · IQ / AF / FFT", fmt.Sprintf("%d / %d / %d", cfg.IQQueue, cfg.AFQueue, cfg.FFTQueue)}, {"Connect / read timeout", cfg.ConnectTimeout.String() + " / " + cfg.ReadTimeout.String()}, {"Reconnect range", cfg.InitialDelay.String() + " – " + cfg.MaxDelay.String()}, {"Web listener", cfg.WebAddr}, {"Basic authentication", str(cfg.WebAuth)}}
+	copies := cfg.CWCopies
+	if copies == 0 {
+		copies = 2
+	}
+	v.Settings = append(v.Settings, Row{"Bundled CW confirmation", fmt.Sprintf("%d matching copies", copies)})
 	v.Settings = append(v.Settings, Row{"Spot file", cfg.Sinks.File}, Row{"Format", cfg.Sinks.Format}, Row{"Rotation bytes", str(cfg.Sinks.MaxBytes)}, Row{"Local cluster", cfg.Sinks.Telnet}, Row{"Station", cfg.Sinks.Station})
 	for _, d := range cfg.Decoders {
 		v.Decoders = append(v.Decoders, Row{d.ID, d.Mode, str(d.Enabled), d.Command, arguments(d.Args), str(d.QueueCapacity), d.WriteTimeout.String(), d.Adapter})
@@ -107,7 +114,7 @@ func New(cfg config.Config) (*Server, error) {
 	}
 	s := &Server{token: rand.Text(), exports: make(chan struct{}, MaxExports), peer: cfg.TimeReference, state: NewState(cfg), shutdownCh: make(chan struct{}), ping: 15 * time.Second, pages: map[string]*template.Template{}, view: display(cfg)}
 	mux := http.NewServeMux()
-	for _, name := range []string{"overview", "messages", "channels", "workers", "noise", "config"} {
+	for _, name := range []string{"overview", "cw", "messages", "channels", "workers", "noise", "config"} {
 		t, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
@@ -141,7 +148,7 @@ func New(cfg config.Config) (*Server, error) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(plot(rows))
 	})
-	for _, file := range []string{"style.css", "events.js", "world.svg", "map.js"} {
+	for _, file := range []string{"style.css", "station.css", "panels.js", "events.js", "world.svg", "map.js"} {
 		mux.Handle("GET /assets/"+file, http.FileServerFS(files))
 	}
 	u, p := sha256.Sum256([]byte(user)), sha256.Sum256([]byte(pass))
@@ -161,6 +168,10 @@ func New(cfg config.Config) (*Server, error) {
 				return
 			}
 		}
+		if (r.URL.Path == "/settings" || r.URL.Path == "/scheduler") && s.editor != nil {
+			s.editor.ServeHTTP(w, r)
+			return
+		}
 		if r.Method != http.MethodGet && !(r.Method == "POST" && r.URL.Path == "/schedule/resume") {
 			h.Set("Allow", "GET")
 			http.Error(w, "GET only", 405)
@@ -175,6 +186,7 @@ func (s *Server) render(name string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s.viewMu.RLock()
 		v := s.view
+		v.Editable = s.editor != nil
 		v.Title = name
 		v.Token = s.token
 		v.Snapshot = s.state.Snapshot()
@@ -314,9 +326,10 @@ func (s *Server) collect(ctx context.Context, c Acquisition, m *worker.Manager, 
 		}
 		if s.broker.Count() > 0 {
 			snap := s.state.Snapshot()
-			if s.state.window > 0 {
-				s.broker.Publish(message("spots", snap.Spots))
+			if s.state.window > 0 || len(snap.CWSpots) > 0 {
+				s.broker.Publish(message("spots", snap.StationLog))
 			}
+			s.broker.Publish(message("cw", []any{snap.CW, snap.CWSpots}))
 			s.broker.Publish(message("worker", snap.Workers))
 			s.broker.Publish(message("noise", snap.Noise))
 			s.broker.Publish(message("status", snap.Status))
@@ -364,6 +377,10 @@ func (s *Server) Observe(ctx context.Context, c Acquisition, m *worker.Manager, 
 	<-done
 	return err
 }
+
+// SetEditor is called before Listen, only for a loopback console.
+func (s *Server) SetEditor(h http.Handler) { s.editor = h }
+
 func (s *Server) Listen(parent context.Context, acquire func(context.Context) error) error {
 	ln, err := net.Listen("tcp", s.http.Addr)
 	if err != nil {
@@ -421,6 +438,9 @@ func (s *Server) Activate(cfg config.Config, d schedule.Decision) {
 		}
 		view.Settings = append(view.Settings, Row{"Profile · " + profile.Name, fmt.Sprintf("%s · %d Hz %s · %s", target.Address, target.Frequency, target.Sideband, strings.Join(ids, ", "))})
 	}
+	if cfg.SchedulePaused {
+		view.Settings = append(view.Settings, Row{"Scheduler", "Paused · windows retained"})
+	}
 	for _, r := range cfg.Schedule {
 		days := strings.Join(r.Days, ", ")
 		if days == "" {
@@ -435,6 +455,8 @@ func (s *Server) Activate(cfg config.Config, d schedule.Decision) {
 	x.mu.Lock()
 	x.frequency, x.address, x.sideband = fresh.frequency, fresh.address, fresh.sideband
 	x.ids, x.dec = fresh.ids, fresh.dec
+	x.cw = nil
+	x.calls = fresh.calls
 	if ctl := s.control.Load(); ctl != nil {
 		now := ctl.At(time.Now())
 		now.Profile = d.Profile
@@ -468,4 +490,9 @@ func (v *page) filterWorkers(outside, running bool) {
 		visible = append(visible, row)
 	}
 	v.Workers = visible
+}
+
+// StationStyles shares the embedded settings stylesheet with first-run setup.
+func StationStyles(w http.ResponseWriter, r *http.Request) {
+	http.FileServerFS(files).ServeHTTP(w, r)
 }

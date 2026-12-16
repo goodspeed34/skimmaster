@@ -120,7 +120,15 @@ func runPool(parent context.Context, p *channels.Pool, m *worker.Manager, out io
 	wg.Go(func() { m.Run(ctx) })
 	wg.Go(func() { p.Run(ctx, m.Routes) })
 	output := make(chan error, 1)
-	go func() { e := m.WriteEvents(out); output <- e; cancel() }()
+	// A monitor-only epoch has no workers. Its event stream ends immediately,
+	// but the pool still owns the FFT subscription until a retune or shutdown.
+	go func() {
+		e := m.WriteEvents(out)
+		output <- e
+		if e != nil {
+			cancel()
+		}
+	}()
 	wg.Go(func() {
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()

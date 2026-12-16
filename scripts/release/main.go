@@ -86,6 +86,7 @@ func main() {
 		run(".", "meson", "setup", build, "decoders")
 	}
 	run(".", "meson", "compile", "-C", build)
+	run(".", "meson", "test", "-C", build, "--print-errorlogs")
 	files := map[string]string{}
 	add := func(name, src string, mode os.FileMode) {
 		p := root + "/" + name

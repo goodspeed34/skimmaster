@@ -1,6 +1,10 @@
-{{define "content"}}<section><h1>FTx Messages <small>FT8 · FT4 · WSPR</small></h1>
-<script defer src="/assets/map.js"></script>
-<div class="mapbar"><strong>Station map</strong><span id="map-count">{{len .Map.Squares}} grids · {{len .Map.Paths}} paths</span>
+{{define "content"}}<details class="panel" id="panel-ftx-messages" open><summary><h1>FTx Messages <small>FT8 · FT4 · WSPR</small></h1></summary>
+{{template "controls" .}}
+<div class="scroll log"><table><thead><tr><th>Slot UTC</th><th>Mode</th><th>SNR dB</th><th>DT s</th><th>AF Hz</th><th>RF kHz</th><th>Decoded message</th><th>Drift Hz</th><th>Decoder</th><th>Received UTC</th></tr></thead>
+<tbody id="messages">{{range .Messages}}<tr><td>{{index . 9}}</td><td>{{index . 1}}</td><td>{{index . 4}}</td><td>{{index . 7}}</td><td>{{index . 3}}</td><td>{{index . 2}}</td><td>{{index . 5}}</td><td>{{index . 8}}</td><td>{{index . 6}}</td><td>{{index . 0}}</td></tr>{{else}}<tr class="empty"><td colspan="10">Listening for FT8, FT4 and WSPR</td></tr>{{end}}</tbody></table></div>
+<div class="notice">Estimated live UTC slots · DT relative to nominal start · FT SNR estimated in 2.5 kHz · Drift for WSPR · — unavailable</div></details>
+<details class="panel" id="panel-station-map" open><summary><h2>Station map</h2></summary><script defer src="/assets/map.js"></script>
+<div class="mapbar"><span id="map-count">{{len .Map.Squares}} grids · {{len .Map.Paths}} paths</span>
 <button type="button" id="map-minus" aria-label="Zoom out">−</button><button type="button" id="map-plus" aria-label="Zoom in">+</button><button type="button" id="map-reset">World</button>
 <label><input id="map-paths" type="checkbox" checked> Short paths</label></div>
 <svg id="world" viewBox="0 0 3600 1800" aria-label="Maidenhead grids and great-circle short paths">
@@ -10,6 +14,5 @@
 </svg>
 <div class="mapbar"><span id="map-info">Select a grid or path for details · Drag to pan</span><small>Natural Earth · 1:50m</small></div>
 <div class="notice">Orange squares show reported locations. Blue lines connect stations in directed messages when both grids are known. Distances use grid centers.</div>
-<div class="notice">Latest 200 transmissions · Newest first · Times show when each decode arrived</div>
-<div class="scroll"><table><thead><tr><th>Received UTC</th><th>Mode</th><th>RF kHz</th><th>Audio Hz</th><th>SNR dB</th><th>Decoded message</th><th>Decoder</th></tr></thead>
-<tbody id="messages">{{template "rows" .Messages}}</tbody></table></div></section>{{end}}
+</details>
+{{end}}

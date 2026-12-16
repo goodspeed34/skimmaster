@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scheduler · Skim Master</title><link rel="stylesheet" href="/assets/station.css"><script defer src="/assets/events.js"></script></head>
+<body><header><div><strong>SKIM MASTER</strong><a href="/overview">Overview</a><a href="/settings">Station settings</a><a href="/scheduler" aria-current="page">Scheduler</a><a href="/config">Running configuration</a></div></header>
+<main class="weekly"><h1>Scheduler</h1>
+{{if .Message}}<p class="feedback" role="status">{{.Message}}</p>{{end}}
+{{if .Fixed}}<p class="feedback">This receiver has a fixed center. To switch bands, select a tunable receiver with hardware control in Station settings.</p>{{end}}
+<details open class="frame"><summary>Running schedule · <span id="utc">{{.Now}}</span> · <span id="live">Connecting</span></summary><div class="pad">
+{{if .Active}}
+<div class="fields metrics"><div>Active profile<b data-stat="profile">{{.Active}}</b></div><div>Control{{if .IsPaused}} · windows paused{{end}}<b><span data-stat="mode">{{.Live.Mode}}</span> <span data-stat="override">{{.Live.Override}}</span></b></div><div>Scheduled now<b data-stat="scheduled">{{.Live.Scheduled}}</b></div><div>Next boundary<b data-stat="next">{{.Live.Upcoming}}</b></div></div>
+<p><span data-stat="phase">Active</span> <span data-stat="guard">{{.Live.Guard}}</span> <span data-stat="eligible">{{.Live.Remaining}}</span></p>
+<form method="post" class="tools"><input type="hidden" name="csrf" value="{{.Token}}">
+<label>Temporary override<select name="pin"><option value="base">Base · {{.Base}}</option>{{range .Choices}}<option value="{{.Name}}" {{if eq $.Live.Override .Name}}selected{{end}}>{{.Name}} · {{if .Frequency}}{{mhz .Frequency}}{{else}}{{$.Base}}{{end}}</option>{{end}}</select></label>
+<button name="action" value="pin">Hold profile</button><button name="action" value="resume">Resume schedule</button></form>
+<p>Hold takes effect immediately until you resume or restart. Review any edits below before using these controls.</p>
+{{else}}Starting receiver… <a href="/scheduler">Refresh status</a>{{end}}</div></details>
+<form method="post"><input type="hidden" name="csrf" value="{{.Token}}">
+{{if .Ready}}<section class="frame"><h2>Review · next seven days in UTC</h2><div class="pad">
+<p>First row shows the target now. Up to seven more changes follow. Holds and timing limits can delay or skip these switches.</p>
+{{range .Preview}}<div class="change">{{.}}</div>{{end}}
+<p>Applying reconnects channels and keeps the receiver process running. A hold stays in effect if its profile still exists.</p></div></section>{{end}}
+<details class="frame" open><summary>1　Tuning profiles · {{len .Profiles}}</summary><div class="pad">
+<p>Give each center frequency a name. Outside scheduled hours the receiver returns to <b>base · {{.Base}}</b>. Change the base in <a href="/settings">Station settings</a>.</p>
+{{range $i,$p:=.Profiles}}
+<div class="profileRow"><label>Profile name<input name="name{{$i}}" maxlength="80" value="{{$p.Name}}" placeholder="Evening" {{if $.Ready}}readonly{{end}}></label>
+<label>Center frequency<input name="center{{$i}}" value="{{$p.Center}}" placeholder="Use base center" {{if $.Ready}}readonly{{end}}></label>
+<div>Band / receiver span<b>{{$.Span $p.Center}}</b></div>
+{{if not $.Ready}}<button name="action" value="delete-{{$i}}">Remove</button>{{end}}</div>{{end}}
+{{if not .Ready}}<div class="tools"><label>Starting frequency<select name="band"><option value="">Base center</option>{{range bands}}<option value="{{.Band}}">{{.Band}} · {{mhz .Input.Frequency}}</option>{{end}}</select></label><button name="action" value="profile">+ Add profile</button></div>{{end}}</div></details>
+<details open class="frame"><summary>2　Weekly windows · UTC · {{len .Windows}}</summary><div class="pad">
+<div class="tools"><label><span><input type="checkbox" name="paused" {{if .Paused}}checked{{end}} {{if .Ready}}disabled{{end}}> Pause automatic tuning</span></label>Keep these windows and use base unless a profile is held.</div>
+<p>Choose the days each window starts. An end earlier than the start means the following day. Windows may touch but cannot overlap.</p>
+{{range $i,$w:=.Windows}}<div class="windowRow">
+<label>Profile<select name="target{{$i}}" {{if $.Ready}}disabled{{end}}>{{range $j,$p:= $.Profiles}}<option value="{{$j}}" {{if eq $j $w.Target}}selected{{end}}>{{if $p.Name}}{{$p.Name}}{{else}}{{$p.Center}}{{end}}</option>{{end}}</select></label>
+<label>Start UTC<input type="time" name="start{{$i}}" value="{{$w.Start}}" {{if $.Ready}}readonly{{end}}></label>
+<label>End UTC<input type="time" name="end{{$i}}" value="{{$w.End}}" {{if $.Ready}}readonly{{end}}></label>
+<div class="weekdays">{{range $day:=weekdays}}<label>{{$day}}<input type="checkbox" name="days{{$i}}" value="{{$day}}" {{if $w.Checked $day}}checked{{end}} {{if $.Ready}}disabled{{end}}></label>{{end}}</div>
+{{if not $.Ready}}<button name="action" value="remove-{{$i}}">Remove</button>{{end}}</div>{{else}}
+<p>No windows. Automatic operation stays on base.</p>{{end}}
+{{if not .Ready}}<div class="tools"><button name="action" value="window" {{if not .Profiles}}disabled{{end}}>+ Add window</button>{{if not .Profiles}}<span>Add a tuning profile first.</span>{{end}}</div>{{end}}</div></details>
+<details open class="frame"><summary>3　Switching limits</summary><div class="pad"><div class="fields">
+<label>Minimum stay on each profile<input name="dwell" value="{{.Dwell}}" {{if .Ready}}readonly{{end}}></label>
+<label>Delay before returning to a profile<input name="cool" value="{{.Cool}}" {{if .Ready}}readonly{{end}}></label></div>
+<p>Use 5m for five minutes, 1h for one hour or 0s for no delay. Maximum 24h. Expired windows are skipped.</p></div></details>
+<div class="actions"><span>{{if .Ready}}Reviewed · {{len .Windows}} windows{{else}}Changes stay in this draft until applied.{{end}}</span>
+<button name="action" value="cancel" formnovalidate>Discard edits</button>
+{{if .Ready}}<button name="action" value="back">Edit</button><button class="primary" name="action" value="apply">Apply schedule</button>
+{{else}}<button class="primary" name="action" value="review">Review schedule</button>{{end}}</div>
+</form></main></body></html>

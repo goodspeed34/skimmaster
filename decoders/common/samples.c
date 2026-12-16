@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <io.h>
 #endif
+int cw_copies = 2;
 int rate = 12000, width = 3000, floating, ft4;
 const char *start_utc;
 static void quit(int sig) {
@@ -37,6 +38,9 @@ void options(int argc, char **argv, const char *name, const char *engine,
     char *value = argv[i];
     if (!strcmp(arg, "--sample-rate"))
       rate = atoi(value);
+    else if (!strcmp(arg, "--cw-copies") && !strcmp(name, "skimmaster-cw") &&
+             strlen(value)==1 && value[0]>='1' && value[0]<='3')
+      cw_copies = value[0]-'0';
     else if (!strcmp(arg, "--bandwidth"))
       width = atoi(value);
     else if (!strcmp(arg, "--start-utc"))

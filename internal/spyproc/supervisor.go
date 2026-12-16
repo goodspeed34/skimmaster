@@ -23,6 +23,7 @@ type Instance struct {
 	Done   <-chan struct{}
 }
 type Supervisor struct {
+	nextID  atomic.Uint64
 	Current atomic.Pointer[Instance]
 	Demand  atomic.Bool
 	healthy atomic.Bool
@@ -38,7 +39,8 @@ func (l *logs) Write(b []byte) (int, error) {
 }
 func (s *Supervisor) Run(ctx context.Context, r config.Receiver) {
 	delay := 250 * time.Millisecond
-	for id := uint64(1); ctx.Err() == nil; id++ {
+	for ctx.Err() == nil {
+		id := s.nextID.Add(1)
 		s.healthy.Store(false)
 		err := s.once(ctx, r, id, nil)
 		if ctx.Err() != nil {

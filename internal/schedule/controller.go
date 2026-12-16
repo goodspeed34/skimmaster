@@ -43,7 +43,7 @@ func (c *Controller) decision(t time.Time) Decision {
 		d.Mode = "manual"
 		return d
 	}
-	if c.active == "" || d.Profile == c.active {
+	if !c.plan.names[c.active] || d.Profile == c.active {
 		return d
 	}
 	wait := c.dwell - t.Sub(c.since)
@@ -73,7 +73,9 @@ func (c *Controller) Activate(t time.Time) Decision {
 	d := c.decision(t)
 	if d.Profile != c.active {
 		if c.active != "" {
-			c.departed[c.active] = t
+			if c.plan.names[c.active] {
+				c.departed[c.active] = t
+			}
 			c.count++
 			c.last = fmt.Sprintf("%s → %s · %s · %s", c.active, d.Profile, t.UTC().Format(time.RFC3339), d.Mode)
 		}
@@ -81,4 +83,36 @@ func (c *Controller) Activate(t time.Time) Decision {
 		c.since = t
 	}
 	return c.decision(t)
+}
+
+// Replace preserves residence and cooldown history for surviving profiles.
+// A removed target cannot be held by a guard or a manual override.
+func (c *Controller) Replace(p *Plan, dwell, cool time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.plan, c.dwell, c.cool = *p, dwell, cool
+	if !p.names[c.override] {
+		c.override = ""
+	}
+	for name := range c.departed {
+		if !p.names[name] {
+			delete(c.departed, name)
+		}
+	}
+}
+
+func (c *Controller) Pin(name string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.plan.names[name] {
+		return false
+	}
+	c.override = name
+	return true
+}
+
+func (c *Controller) Current(t time.Time) (string, Decision) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.active, c.decision(t)
 }

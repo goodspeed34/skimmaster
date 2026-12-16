@@ -19,7 +19,7 @@
 ## Frontend Constraints (I2P Router Console / 2010s Industrial UI)
 - Pure Go `net/http` + `html/template` + `//go:embed` in `internal/webui/`.
 - Zero frontend build chain: NO Node.js, npm, Vite, React, Vue, Tailwind, or SPA routers.
-- SSR for layout, navigation, and read-only configuration (use POST-Redirect-GET for future edits).
+- SSR for layout, navigation, read-only /config and loopback /settings. Use POST-Redirect-GET for edits.
 - Single SSE endpoint (`/events`) for incremental spot `prepend` (capped row count) and telemetry. Future 2D Canvas spectrum updates must be throttled (pause on `document.visibilitychange`).
 - Visual style: classic 3-column/left-sidebar router console, 1px crisp borders, 0-2px radius, compact 12-13px Tahoma/Microsoft YaHei + monospace tabular numbers. NO modern SaaS cards or drop shadows.
 
@@ -41,7 +41,7 @@
 
 ## Slice 2 routing and decoder contract
 
-Route IQ to CW and AF to concurrent FT8 and SSTV workers. Each worker drops its oldest queued samples when full and restarts independently if a stdin write stalls. Reserve daemon stdout for NDJSON events and stderr for logs.
+Route IQ to CW and AF to concurrent FT8 and SSTV workers. Each worker drops its oldest queued samples when full and restarts independently if a stdin write stalls. Use readable live console output by default and --json for complete daemon NDJSON. Keep service logs on stderr.
 
 - Decoder definitions use unique id, mode (CW, FT8, SSTV), enabled, command and args. Launch directly without a shell. Enabled CW requires IQ, FT8 and SSTV require AF. No decoders are enabled in config.json.
 - For a local example build with go build -o ./mockdecoder ./testdata/mockdecoder (use mockdecoder.exe on Windows), then run skimmasterd -config config.mock.json against EasySpyServ. All example commands are relative to the launch directory.
@@ -49,7 +49,7 @@ Route IQ to CW and AF to concurrent FT8 and SSTV workers. Each worker drops its 
 - Each worker owns queue_capacity (default 16, range 1..256) plus two reusable buffers. Evict oldest on saturation. Return buffers on eviction, completed or failed write, invalidation and shutdown. Never retain a source frame in a worker.
 - RF math belongs in internal/router/freq.go. References and results must be 1..4294967295 Hz inclusive. Zero and negative references are invalid. Hardware limits may be narrower. IQ adds signed offset_hz to negotiated center. AF adds a nonnegative tone to carrier for USB and subtracts it for LSB. Zero offset is valid.
 - Decoder stdout accepts one UTF-8 JSON object per line. A spot requires nonblank callsign and integer offset_hz, status requires string message, noise requires finite numeric db. Optional seq, bytes and first are diagnostic fields. Ignore blanks. Limit content to 65536 bytes excluding LF and optional CR in CRLF. Count malformed or oversized records once, drain through newline or EOF, and resume. Decoder stderr goes to rate-limited service logs.
-- Daemon stdout is NDJSON only. Attach trusted decoder_id, mode, generation, session_id and UTC timestamp, plus rf_hz for spots. The bounded event queue holds 256 records and discards oldest first.
+- Decoder pipes always use NDJSON. Format live text only at the daemon output boundary, omitting noise and routine slot completions. Attach trusted decoder_id, mode, generation, session_id and UTC timestamp, plus rf_hz for spots. The bounded event queue holds 256 records and discards oldest first.
 - A new TCP generation invalidates child sessions, clears stale queues and starts fresh workers on first samples. Each child gets a daemon-wide monotonic session_id. Reject obsolete events on admission and publication.
 - Arm write_timeout (default 10s) only during stdin writes. A timeout terminates that child. Restart after unexpected exit with 250ms exponential backoff, 20% jitter, 30s cap and 10s healthy reset. Shutdown allows 2s for EOF before forced termination. Wait once per started child.
 - Mock fault flags include -exit-after, -exit-code, -malformed-every, -oversize-every, -trailing-every and -offset-hz. Fault records precede the normal event. Run go test -race -count=5 ./... for Slice 2 acceptance.
@@ -76,7 +76,7 @@ Route IQ to CW and AF to concurrent FT8 and SSTV workers. Each worker drops its 
 
 ## Slice 6 guards and runtime control
 - Keep schedule_min_dwell and schedule_cooldown optional, zero by default and capped at 24h. Use monotonic elapsed time for guards and UTC for rules. Reevaluate after draining. Keep per-profile departure times bounded.
-- Clear --profile with --resume-schedule or the protected /config POST form. Preserve GET-only access elsewhere, Basic Auth, CSRF and origin checks. Never persist a runtime override. Keep --check offline and --diag live.
+- Clear --profile with --resume-schedule or the protected /config POST form. Preserve GET-only access outside the protected schedule and settings actions, Basic Auth, CSRF and origin checks. Never persist a runtime override. Keep --check offline and --diag live.
 - Apply mode, callsign, profile, inclusive since UTC and limit before export. Limit each snapshot to 200 groups, 1 MiB encoded, 4096 query bytes and eight concurrent downloads. Release locks before encoding or writing.
 - Windows acceptance includes the full five-run race suite and twenty runs for webui, schedule and noise. Retain all CI targets. Before release run native Linux and macOS vet, five-run race suites and twenty TestProcessTree race runs. Verify descendant teardown on watchdog, profile replacement and shutdown.
 
@@ -103,3 +103,25 @@ Route IQ to CW and AF to concurrent FT8 and SSTV workers. Each worker drops its 
 ## Digital messages
 - Preserve the complete decoded text in spot.message for FT8, FT4 and WSPR. For payloads without a reliable transmitter, use a decode record with message and offset_hz. Never publish decode-only records to callsign sinks. Keep /messages independent of spot grouping, bounded to 200 records, and use the existing SSE endpoint.
  - FTx mapping uses the 200-message snapshot only. Keep Maidenhead parsing and great-circle geometry outside sample and event locks. Never infer station locations from callsign prefixes. Embed offline map assets.
+
+## Operator displays
+- Preserve optional slot_ms (estimated live UTC slot start in Unix milliseconds), dt_s, drift_hz and snr_db. Missing metrics display as an em dash. Compute signal metrics in adapters only.
+- CW decode events carry rolling text and track ID. Keep at most 200 latest tracks for 15 seconds, separate from confirmed spots, FTx messages and reporting sinks. Use the existing SSE stream.
+
+- Limit CW live copy to 256 characters per track. Only CW callsign spots reach readable stdout. Keep the complete --json event stream.
+- Exclude FT8, FT4 and WSPR from passband noise sampling, histories and alerts. Keep per-signal SNR.
+
+- Give each console panel a stable ID and a native details/summary title bar. Remember fold state per page in browser storage. Folding must leave SSE and reception active. Setup uses script-free disclosures and keeps feedback and save controls outside them.
+
+- Share bounded CW frequency state rules between the readable terminal and operator views. Use router.CWDisplayKHz, update same-call repeats in place and replace changed calls. Preserve exact RF in exports, JSON and live copy.
+
+## Guided settings and CW qualification
+- Only mount /settings on loopback. Require a local peer, loopback Host, same-origin POST, CSRF and a bounded body. Review before atomic replacement. Keep executable paths and arguments out of editable fields. Reject stale forms and disk conflicts.
+- Settings reloads serialize acquisition shutdown and startup while retaining the listener, sinks and generation counters. First-run setup keeps custom program controls behind its one-time token.
+- The bundled Morse adapter counts complete callsign words in the latest 256 transcript bytes per track. Require CQ or sender context, format checks and 1–3 matching copies (default two). Never count repeated polls as independent copies. Run the Meson parser tests and tagged TestDirectedCQSignals with rebuilt binaries.
+
+- Decoder selection stays independent of scheduled tuning. Show band, IQ center or AF dial and RF listening span. Use the requested IQ rate for activation and the usable filter width for the displayed CW span. Share station.css across setup and settings.
+
+## Local scheduler editor
+- Keep /scheduler and /settings separate with loopback, origin, CSRF, stale-file and review checks. Invalidate the other editor's review after either save. Never apply unreviewed station changes with a schedule.
+- Validate weekly UTC windows even when schedule_paused is true. Apply saved plans on the rotation loop, preserving managed receiver ownership and guard history for retained targets. Manual holds are runtime only.

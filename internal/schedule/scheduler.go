@@ -16,6 +16,7 @@ type Rule struct {
 	End     string   `json:"end"`
 }
 type Plan struct {
+	names     map[string]bool
 	slots     [week]string
 	manual    string
 	automatic bool
@@ -37,7 +38,10 @@ func minutes(s string) (int, error) {
 	return t.Hour()*60 + t.Minute(), nil
 }
 func Compile(rules []Rule, profiles map[string]bool, manual string) (*Plan, error) {
-	p := &Plan{manual: manual, automatic: len(rules) > 0 && manual == ""}
+	p := &Plan{names: map[string]bool{"base": true}, manual: manual, automatic: len(rules) > 0 && manual == ""}
+	for name, ok := range profiles {
+		p.names[name] = ok
+	}
 	if manual != "" && manual != "base" && !profiles[manual] {
 		return nil, fmt.Errorf("unknown manual profile %q", manual)
 	}

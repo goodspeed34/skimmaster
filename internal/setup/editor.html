@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Station settings · Skim Master</title><link rel="stylesheet" href="/assets/station.css"></head>
+<body><header><div><strong>SKIM MASTER</strong><a href="/overview">Overview</a><a href="/scheduler">Scheduler</a><a href="/config">Running configuration</a></div></header>
+<main><h1>Station settings</h1>
+<form action="/settings" method="post"><input type="hidden" name="csrf" value="{{.Token}}">
+{{if .Message}}<div class="feedback" role="status">{{.Message}}</div>{{end}}
+{{$c:=.Config}}{{$r:=$c.Receiver}}
+{{if .Ready}}
+<section class="frame"><h2>Review changes</h2><div class="pad">
+<p>{{if $r}}{{$r.Mode}} {{$r.Device}} · {{$r.Rate}} samples/s · {{end}}CW confirmation after {{$c.CWCopies}} matching copies.</p>
+{{template "entries" .}}
+<p>Saving restarts reception and clears manual overrides, cooldown timers and live CW tracks. The console stays open.</p>
+</div></section>
+<div class="actions"><button name="action" value="back">Back to editing</button><button class="primary" name="action" value="apply">Save and restart reception</button></div>
+{{else}}
+<button hidden name="action" value="review">Review</button>
+<details class="frame" open><summary>01　Receiver tuning</summary><div class="pad">
+<div class="fields">
+{{if .Radios}}<label>Receiver<select name="radio"><option value="">Current · {{$r.Device}}</option>{{range .Radios}}<option value="{{.ID}}">{{.Label}}</option>{{end}}</select></label>{{end}}
+<label>Center frequency<input name="center" value="{{mhz $c.Frequency}}"></label>
+{{if $r}}{{if ne $r.Device "wav"}}<label>Sample rate (S/s)<input name="rate" value="{{$r.Rate}}"></label>{{end}}
+{{else}}<label>Audio sideband<select name="side"><option>USB</option><option {{if eq $c.Sideband "LSB"}}selected{{end}}>LSB</option></select></label>{{end}}
+</div>
+{{if $r}}{{with .Capture}}<div class="capture"><span>Base capture</span><strong>{{.Span}} MHz</strong><span>Center　<b>{{.Center}} MHz</b></span><span>Band　<b>{{.Band}}</b></span></div>{{end}}{{end}}
+<p>{{if and $r (eq $r.Device "wav")}}Use the recording’s original center. The file sets the sample rate.{{else}}Enter MHz or kHz, or use a plain number for Hz. Review to refresh the calculated span. Scheduled tuning can move this window.{{end}}</p>
+</div></details>
+<details class="frame" open><summary>02　Decoder presets</summary><div class="pad">
+<div class="tools">
+<label>Band<select name="band">{{range bands}}<option {{if eq .Band $.Band}}selected{{end}}>{{.Band}}</option>{{end}}</select></label>
+{{if $r}}<label>Mode<select name="mode"><option>CW</option><option>FT8</option><option>FT4</option><option>WSPR</option></select></label>
+<button name="action" value="add">Add or enable preset</button>{{end}}
+{{if or (not $r) (ne $r.Device "wav")}}<button name="action" value="band">Set center to CW segment</button>{{end}}
+</div>
+<p>Select the presets you want across all scheduled bands. Expand a row to edit its frequency and filter.</p>
+{{template "entries" .}}
+<details class="help"><summary>How to read the frequencies</summary><p>CW shows the center and filter edges. Audio modes show the dial frequency and the listening span above it for USB or below it for LSB. The audio filter starts 300 Hz from the dial. Activation uses the complete requested input window when the receiver tunes.</p></details>
+</div></details>
+<details class="frame" open><summary>03　Morse identification</summary><div class="pad pair"><label>Bundled CW decoder <select name="copies"><option value="1" {{if eq $c.CWCopies 1}}selected{{end}}>Fast · one copy</option><option value="2" {{if or (eq $c.CWCopies 0) (eq $c.CWCopies 2)}}selected{{end}}>Balanced · two copies</option><option value="3" {{if eq $c.CWCopies 3}}selected{{end}}>Strict · three copies</option></select></label>
+
+<p>Balanced waits for a repeated callsign. Strict reduces false spots but can miss short calls. Live Morse text remains visible at every level.</p></div></details>
+<div class="actions"><span>Changes take effect only after saving.</span><button name="action" value="cancel">Discard edits</button><button class="primary" name="action" value="review">Review changes</button></div>
+{{end}}</form></main></body></html>
+
+{{define "entries"}}{{$review:=.Ready}}
+<div class="presets">
+<div class="head"><span>{{if not $review}}Use{{end}}</span><div class="columns"><span>Decoder</span><span>Band</span><span>Mode</span><span>Center / dial · MHz</span><span>Listening span · MHz</span><span></span></div></div>
+{{range .Entries}}{{$i:=.Index}}{{$d:=.Decoder}}
+<div class="preset">
+{{if not $review}}<input aria-label="Enable {{or $d.Name $d.ID}}" type="checkbox" name="use{{$i}}" {{if $d.Enabled}}checked{{end}}>{{else}}<span>✓</span>{{end}}
+{{if and $d.Input (not $review)}}<details><summary class="columns">{{template "values" .}}<span class="arrow"></span></summary>
+<div class="fields edit">{{with $d.Input}}
+<label>{{if eq .Type "AF"}}Dial{{else}}Center{{end}} frequency<input name="frequency{{$i}}" value="{{mhz .Frequency}}"></label>
+{{if eq .Type "AF"}}<label>Sideband<select name="side{{$i}}"><option>USB</option><option {{if eq .Side "LSB"}}selected{{end}}>LSB</option></select></label>{{end}}
+<label>Filter width (Hz)<input name="width{{$i}}" value="{{.Width}}"></label>
+<label>Decoder rate (S/s)<input name="rate{{$i}}" value="{{.Rate}}"></label>
+{{end}}</div></details>
+{{else}}<div class="columns">{{template "values" .}}</div>{{end}}
+</div>{{else}}<p>No presets configured.</p>{{end}}
+</div>{{end}}
+{{define "values"}}<b>{{or .Decoder.Name .Decoder.ID}}</b><span>{{.Band}}</span><span>{{.Decoder.Mode}}{{with .Decoder.Input}} {{.Side}}{{end}}</span><span class="num center">{{.Center}}</span><span class="num span">{{.Span}}</span>{{end}}

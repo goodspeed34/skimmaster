@@ -68,7 +68,7 @@ Skim Master routes live Spy Server samples to independently supervised decoder p
 
 Each decoder has a bounded queue that drops the oldest waiting samples when full. A slow decoder leaves acquisition and other workers free to continue. If a write to a decoder's stdin blocks for 10 seconds by default, the supervisor restarts that decoder.
 
-**stdout** carries NDJSON events (`spot`, `status`, `noise`). Each event identifies its decoder, connection generation and process session. Spots include the resolved RF frequency in Hz. **stderr** carries service logs and decoder diagnostics.
+Live **stdout** prints readable UTC decode lines and status messages. Routine slot completions and continuous noise readings stay off the terminal. Use `--json` for the complete NDJSON event stream, including when redirecting to scripts. Each event identifies its decoder, connection generation and process session. Spots include the resolved RF frequency in Hz. **stderr** carries service logs and decoder diagnostics.
 
 ## Try the mock decoders
 
@@ -86,9 +86,9 @@ The mock decoders emit synthetic events. The default `config.json` runs without 
 
 ## Slice 3 — Embedded monitoring console
 
-Start the daemon with the mock configuration above, then open [Overview](http://127.0.0.1:8080/). The read-only console is built into the executable. Workers shows queue depth, restarts and the latest decoder diagnostics. Noise reports the last 120 readings per decoder in dB. Config masks unrecognized arguments. SNR and WPM appear when supplied by a decoder.
+Start the daemon with the mock configuration above, then open [Overview](http://127.0.0.1:8080/). The console is built into the executable. Open Station settings on the local computer to edit reception. Workers shows queue depth, restarts and the latest decoder diagnostics. Noise reports the last 120 readings for eligible inputs in dB. Config masks unrecognized arguments. SNR and WPM appear when supplied by a decoder.
 
-The console retains 200 recent spots in memory. A slow browser can miss updates and receive a replacement snapshot. UI drops are separate from receiver frame drops. Daemon stdout remains NDJSON.
+The console retains 200 recent spots in memory. A slow browser can miss updates and receive a replacement snapshot. UI drops are separate from receiver frame drops. The console output format is independent of the web display.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -223,7 +223,7 @@ Verify descendant termination during watchdog recovery, profile replacement and 
 
 ## Choosing installed decoders
 
-Setup lists adapters by mode, name, version and engine. Keep packaged adapters in decoders/ and place additional trusted executables in decoders/local/ beside skimmasterd. Opening setup runs these programs with --capabilities. Install only programs you trust. Restart setup to rescan. Choose a decoder and click Add selected decoder, then set its frequency. Uncheck presets to disable them. Receiver paths, ports and schedule settings are under Advanced. WAV setup reads the sample rate automatically.
+Setup lists adapters by mode, name, version and engine. Keep packaged adapters in decoders/ and place additional trusted executables in decoders/local/ beside skimmasterd. Opening setup runs these programs with --capabilities. Install only programs you trust. Restart setup to rescan. Choose a decoder and click Add selected decoder, then set its frequency. Uncheck presets to disable them. Receiver paths and ports are under Advanced. Set weekly tuning separately in Scheduler after first run. WAV setup reads the sample rate automatically.
 
 Run an adapter with --metadata or --capabilities to print one JSON object, for example `{"name":"My decoder","version":"1","engine":"DSP","modes":["FT8"],"format":"s16","rate":"12000"}`. By default setup supplies --sample-rate and --bandwidth plus --mode ft8 or ft4 for those modes. Set "arguments":"none" for raw stdin programs accepting no arguments. Additional adapters save an explicit path. The standard bundled presets stay portable.
 
@@ -251,3 +251,34 @@ Spot NDJSON now includes the full decoded message when available. A decoded payl
 The Messages tab uses an embedded [Natural Earth 1:50m](https://www.naturalearthdata.com/) country map. No external tiles or callsign lookups are requested. Select orange Maidenhead squares to see calls, or blue paths for the station pair and approximate distance. Zoom and drag to inspect crowded areas. World resets the view.
 
 The last 200 received messages supply the four- and six-character locators. A directed FT8 or FT4 message links the two stations only when both have reported a grid in that window. WSPR reports supply locations. Paths use the latest available grid centers and represent the geographic short path, not a measured signal trajectory. No paths are inferred between unrelated CQ calls.
+
+### Operating views
+Open /overview for the station log, /messages for digital traffic, and /cw for live Morse copy. Hold rows freezes the display while reception continues. Resume live returns to the bounded latest data. Workers opens with running decoders selected. Choose Show all for diagnostics.
+
+Use the matching native adapters for timing and CW text. Live slot UTC estimates the start of the received sample window. Received UTC is daemon arrival. FT8 and FT4 DT measures the estimated start relative to 0.5 s into that window. Audio buffering and clock error affect DT. FT SNR compares reconstructed tone energy to nearby median noise in a 2500 Hz reference bandwidth. It has not been calibrated against WSJT-X. WSPR reports wsprd timing and drift. A dash means unavailable.
+
+CW sorts tracks by RF and displays the last 256 characters per track for up to 15 seconds after the latest update. Hover for the entire strip. Only recognized callsign spots reach reporting sinks.
+
+The readable terminal prints only callsign spots for CW. Live text stays on /cw and is also available with --json. FT8, FT4 and WSPR show per-decode SNR on /messages and are excluded from background noise statistics.
+
+Click a panel title or focus it and press Enter or Space to collapse or expand it. The console remembers each panel per page in the current browser when local storage is available. Folding leaves reception and live updates running. First-run setup reopens its panels on each form submission so validation remains visible.
+
+CW callsign spots in Overview, CW Skimmer and the readable terminal use the nearest 0.1 kHz (100 Hz, ties round up). A repeat of the same callsign updates the latest UTC, SNR, WPM and hit count in place without another terminal line. A new callsign replaces the station on that frequency. The 200 most recently discovered CW frequency entries are retained until replaced, evicted or acquisition changes. Live copy, exports, --json and reporting sinks preserve measured RF.
+
+### Station settings and Morse confirmation
+
+Start with the bundled test tone to check connectivity, or choose your actual receiver in first-run setup. Select an HF band supported by your radio, click **Tune to Morse segment** and select modes. For recordings use the original center frequency. **Preview settings** shows the nominal capture span and enabled preset count. A test tone cannot produce real callsigns.
+
+On the computer running Skim Master open **Station settings** at /settings. Change base tuning, enable an existing preset or add a bundled mode on a band. Expand the frequency beside a decoder to adjust the exact channel. Presets stay visible across scheduled tuning changes. Each row gives its band, center or dial frequency and listening span. Keep the automatic programs and default filters unless your receiver or decoder needs different settings.
+
+**Review changes** leaves the running receiver untouched. **Save and restart reception** writes the active configuration file atomically and restarts the acquisition and decoder processes. The web console stays open. This clears manual overrides and guard history. A scheduled profile takes precedence over base tuning. Coverage is a preview, not a hardware test. The editor is local only and keeps the program paths, network policy and schedule definitions out of the form.
+
+The bundled CW adapter looks for complete calls in CQ, DE, QRZ and TEST exchanges including directed calls such as CQ DX, CQ 20, CQ EU and CQ POTA. A qualifying call must remain stable for 2.5 seconds. Fast accepts one copy, Balanced requires two and Strict requires three within the recent transcript. These are local consistency checks, not proof of identity or license assignment. Settings use cw_copies (1–3, omitted or zero defaults to two). Third-party commands keep their own validation rules.
+
+### Weekly tuning
+
+Open **Scheduler** at /scheduler on the station computer. Add a named profile for each center frequency, then add windows and select the days they start. For example, set a 7.1 MHz profile from 18:00 to 07:00 every day and keep 14.1 MHz as the station base. The end is exclusive. Gaps use the base. Times are UTC, including overnight windows.
+
+Use **Review schedule** to check the next changes, then **Apply schedule**. Application reconnects channels and decoder sessions while keeping managed EasySpyServ and the console running. Recordings and fixed external receivers cannot follow hardware retunes. Enable the desired decoder presets separately in Station settings.
+
+Minimum stay delays departure. Return delay prevents switching back too soon. Use 0s to disable either or enter up to 24h. The preview shows rule boundaries before these limits and manual holds. **Hold profile** pins a saved target temporarily. **Resume schedule** clears the hold. **Pause automatic tuning** saves schedule_paused in config.json and retains all windows. Clear the checkbox and apply to enable them again.

@@ -70,9 +70,16 @@ func (c Config) Plan(manual string) (*schedule.Plan, error) {
 			return nil, fmt.Errorf("profile %s: %w", p.Name, e)
 		}
 	}
-	return schedule.Compile(c.Schedule, names, manual)
+	plan, err := schedule.Compile(c.Schedule, names, manual)
+	if err == nil && c.SchedulePaused {
+		return schedule.Compile(nil, names, manual)
+	}
+	return plan, err
 }
 func (c Config) Validate() error {
+	if c.CWCopies < 0 || c.CWCopies > 3 {
+		return fmt.Errorf("CW confirmation requires one, two or three copies")
+	}
 	if err := c.station(); err != nil {
 		return err
 	}

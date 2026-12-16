@@ -1130,7 +1130,7 @@ npoints=downsample(pcm,2,idat,qdat);dialfreq=0;date[0]=uttime[0]=0;
     for (i=0; i<uniques; i++) {
         char call[17];
         if (sscanf(decodes[i].message, "%16s", call) == 1)
-            decoded(call, 1e6*decodes[i].freq, decodes[i].snr, decodes[i].message);
+            decoded(call, 1e6*decodes[i].freq, decodes[i].snr, decodes[i].dt, decodes[i].drift, decodes[i].message);
     }
 
     fftwf_free(fftin);

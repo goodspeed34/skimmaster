@@ -1,0 +1,6 @@
+{{define "content"}}<details class="panel" id="panel-cw-signal-filters" open><summary><h2>CW signal filters</h2></summary>{{template "controls" .}}</details>
+<details class="panel" id="panel-live-cw-decoding" open><summary><h1>Live CW decoding <small>Ascending RF · 15 s persistence</small></h1></summary>
+<div class="scroll log"><table class="cw-copy"><thead><tr><th>RF kHz</th><th>SNR dB</th><th>WPM</th><th>Live copy · newest at right</th><th>UTC</th><th>Δ Hz</th><th>Decoder</th></tr></thead>
+<tbody id="tracks">{{template "rows" .CW}}</tbody></table></div></details>
+<details class="panel" id="panel-cw-callsign-spots" open><summary><h2>CW callsign spots <small>One call per 0.1 kHz · Hits include repeats</small></h2></summary><div class="scroll log"><table>{{template "spothead"}}<tbody id="calls">{{template "rows" .CWSpots}}</tbody></table></div></details>
+{{end}}

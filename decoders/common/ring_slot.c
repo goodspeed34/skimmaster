@@ -4,6 +4,7 @@
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
+int64_t slot_ms;
 static int16_t *pending, *busy;
 static void (*engine)(const int16_t *);
 static void *consumer(void *unused) {
@@ -55,8 +56,7 @@ void slots(size_t n, void (*decode)(const int16_t *)) {
     exit(2);
   status(start_utc ? "offline UTC" : "live UTC estimated");
   int16_t chunk[600], *fill = buffers[0];
-  size_t pos = 0, skip = 0, elapsed = 0, got;
-  double sum = 0;
+  size_t pos = 0, skip = 0, got;
   int first = 1;
   while ((got = fread(chunk, 2, 600, stdin))) {
     // In live mode only, a large discrepancy invalidates this partial slot.
@@ -74,13 +74,6 @@ void slots(size_t n, void (*decode)(const int16_t *)) {
       first = 0;
     }
     for (size_t i = 0; i < got; i++) {
-      double x = chunk[i] / 32768.;
-      sum += x * x;
-      if (++elapsed == 12000) {
-        noise(sum / elapsed);
-        elapsed = 0;
-        sum = 0;
-      }
       if (skip) {
         skip--;
         continue;
@@ -99,6 +92,13 @@ void slots(size_t n, void (*decode)(const int16_t *)) {
         pthread_mutex_unlock(&mu);
         status("slot dropped: decoder busy");
       } else {
+        // Timestamp the completed slot before queuing it for decoding.
+        // The producer never updates slot_ms while the consumer is busy.
+        struct timespec end;
+        timespec_get(&end, TIME_UTC);
+        int64_t duration = n * 1000 / rate;
+        int64_t ms = (int64_t)end.tv_sec * 1000 + end.tv_nsec / 1000000;
+        slot_ms = ((ms + duration / 2) / duration - 1) * duration;
         pending = fill;
         fill = buffers[fill == buffers[0]];
         pthread_cond_signal(&wake);

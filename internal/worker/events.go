@@ -57,6 +57,10 @@ func lines(input io.Reader, visit func([]byte, bool)) error {
 }
 
 type Record struct {
+	SlotMS   int64    `json:"slot_ms,omitempty"`
+	DT       *float64 `json:"dt_s,omitempty"`
+	Drift    *float64 `json:"drift_hz,omitempty"`
+	Track    uint64   `json:"track,omitempty"`
 	SNR      *float64 `json:"snr_db,omitempty"`
 	WPM      *float64 `json:"wpm,omitempty"`
 	Type     string   `json:"type"`

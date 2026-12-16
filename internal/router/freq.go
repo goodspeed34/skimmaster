@@ -64,3 +64,39 @@ func (w Window) String() string {
 	return fmt.Sprintf("%.1f–%.1f Hz", float64(w.Low)/2, float64(w.High)/2)
 }
 func CarrierOffset(hz, center uint32) uint32 { return uint32(int64(hz) - int64(center)) }
+
+// CWDisplayKHz rounds positive RF to the nearest 100 Hz, with ties up.
+// The returned display key never replaces the measured RF in a spot.
+func CWDisplayKHz(hz int64) string {
+	tenths := (hz + 50) / 100
+	return fmt.Sprintf("%d.%d", tenths/10, tenths%10)
+}
+
+// BandLabel identifies common amateur tuning ranges for display only.
+// These names are not regional operating limits or activation rules.
+func BandLabel(hz uint32) string {
+	for _, b := range []struct {
+		low, high uint32
+		label     string
+	}{
+		{1800000, 2000000, "160 m"}, {3500000, 4000000, "80 m"}, {5250000, 5450000, "60 m"},
+		{7000000, 7300000, "40 m"}, {10100000, 10150000, "30 m"}, {14000000, 14350000, "20 m"},
+		{18068000, 18168000, "17 m"}, {21000000, 21450000, "15 m"}, {24890000, 24990000, "12 m"},
+		{28000000, 29700000, "10 m"}, {50000000, 54000000, "6 m"}, {144000000, 148000000, "2 m"},
+		{420000000, 450000000, "70 cm"},
+	} {
+		if hz >= b.low && hz <= b.high {
+			return b.label
+		}
+	}
+	return "Custom"
+}
+
+// MHzSpan preserves half-Hz edges for odd sample rates and filter widths.
+func (w Window) MHzSpan() string {
+	digits := 6
+	if w.Low%2 != 0 || w.High%2 != 0 {
+		digits = 7
+	}
+	return fmt.Sprintf("%.*f – %.*f", digits, float64(w.Low)/2e6, digits, float64(w.High)/2e6)
+}

@@ -157,6 +157,9 @@ func Configure(c *config.Config) error {
 		}
 		d.Command = i.Path
 		d.Args = []string{"--sample-rate", fmt.Sprint(d.Input.Rate), "--bandwidth", fmt.Sprint(d.Input.Width)}
+		if d.Mode == "CW" && c.CWCopies > 0 {
+			d.Args = append(d.Args, "--cw-copies", fmt.Sprint(c.CWCopies))
+		}
 		if name == "skimmaster-ft8" {
 			d.Args = append(d.Args, "--mode", strings.ToLower(d.Mode))
 		}

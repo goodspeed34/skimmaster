@@ -1,2 +1,5 @@
-{{define "content"}}<section><h1>Configuration <small>Read only</small></h1>{{if .Status.override}}<form action="/schedule/resume" method="post"><input type="hidden" name="csrf" value="{{.Token}}"><button>Resume schedule</button></form>{{end}}<table class="settings"><tbody>{{template "rows" .Settings}}</tbody></table></section>
-<section><h2>Decoders</h2><div class="scroll"><table><thead><tr><th>ID</th><th>Mode</th><th>Enabled</th><th>Binary</th><th>Arguments</th><th>Queue</th><th>Watchdog</th><th>Adapter</th></tr></thead><tbody>{{template "rows" .Decoders}}</tbody></table></div></section>{{end}}
+{{define "content"}}
+{{if .Editable}}<section class="editlink"><a href="/settings">Edit station settings</a> Change the band, receiver and decoders. <a href="/scheduler">Scheduler</a> Set weekly tuning times.</section>{{end}}
+<details class="panel" id="panel-configuration" open><summary><h1>Configuration <small>Running station</small></h1></summary>{{if .Status.override}}<form action="/schedule/resume" method="post"><input type="hidden" name="csrf" value="{{.Token}}"><button>Resume schedule</button></form>{{end}}<table class="settings"><tbody>{{template "rows" .Settings}}</tbody></table></details>
+<details class="panel" id="panel-decoders" open><summary><h2>Decoders</h2></summary><div class="scroll"><table><thead><tr><th>ID</th><th>Mode</th><th>Enabled</th><th>Binary</th><th>Arguments</th><th>Queue</th><th>Watchdog</th><th>Adapter</th></tr></thead><tbody>{{template "rows" .Decoders}}</tbody></table></div></details>
+{{end}}

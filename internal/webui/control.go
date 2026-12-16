@@ -15,7 +15,8 @@ import (
 
 type atomicControl = atomic.Pointer[schedule.Controller]
 
-func (s *Server) Control(c *schedule.Controller) { s.control.Store(c) }
+func (s *Server) Scheduler() *schedule.Controller { return s.control.Load() }
+func (s *Server) Control(c *schedule.Controller)  { s.control.Store(c) }
 func (s *Server) Progress(d schedule.Decision) {
 	x := s.state
 	x.mu.Lock()

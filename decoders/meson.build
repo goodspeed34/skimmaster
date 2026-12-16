@@ -26,3 +26,5 @@ foreach f : ['fano','jelinek','tab','nhash','wsprsim_utils','wsprd_utils','wsprd
  wsources+=files(ws+f+'.c')
 endforeach
 executable('skimmaster-wspr',common,wsources,'wspr-wsprd/main.c',include_directories:base,dependencies:deps+[fftw])
+
+test('CW callsign validation', executable('cw-calls-test','cw-morsedec/calls_test.c'))

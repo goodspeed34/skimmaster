@@ -43,7 +43,7 @@ func save(dir, name string, v any) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if name == "config.json" {
+	if _, isConfig := v.(config.Config); isConfig {
 		if _, e = config.Load(path); e != nil {
 			return e
 		}

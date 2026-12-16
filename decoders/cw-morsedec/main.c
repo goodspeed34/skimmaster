@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "adapter.h"
-#include <ctype.h>
+#include "calls.h"
 #include <morsedec.h>
 typedef struct {
   uint64_t id, since;
@@ -17,28 +17,30 @@ static void poll_tracks(morsedec_decoder_t *d, uint64_t now) {
     size_t size;
     if (!md_get_text(d, c.id, buf, sizeof buf, &size))
       continue;
-    char last[17] = "";
-    int prefix = 0;
-    for (char *tok = strtok(buf, " \r\n"); tok; tok = strtok(NULL, " \r\n")) {
-      if (!strcmp(tok, "CQ") || !strcmp(tok, "DE")) {
-        prefix = 1;
-        continue;
+    // At most one rolling text update per track per second.
+    static uint64_t next_text[32];
+    uint64_t *next = &next_text[c.id % 32];
+    size_t len = strlen(buf);
+    if (len && now >= *next && isfinite(c.frequency) && isfinite(c.snr) && isfinite(c.wpm)) {
+      char *tail = buf + (len > 256 ? len - 256 : 0);
+      for (char *p = tail; *p; ++p)
+        if (*p < 32 || *p > 126 || *p == '"' || *p == '\\') *p = ' ';
+      if (strspn(tail, " ") < strlen(tail)) {
+        printf("{\"type\":\"decode\",\"track\":%llu,\"offset_hz\":%ld,"
+               "\"snr_db\":%.1f,\"wpm\":%.1f,\"message\":\"%s\"}\n",
+               (unsigned long long)c.id, lround(c.frequency), c.snr, c.wpm, tail);
+        fflush(stdout);
       }
-      if (prefix && !strcmp(tok, "DX"))
-        continue;
-      // Do not report an incomplete prefix such as OK1.
-      const char *digit = strpbrk(tok, "0123456789");
-      if (prefix && strlen(tok) <= 16 && digit &&
-          strpbrk(digit, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
-        strcpy(last, tok);
-      prefix = 0;
+      *next = now + rate;
     }
+    char last[17];
+    int copies = cq_call(buf, last);
     Track *t = &tracks[c.id % 32];
     if (t->id != c.id || strcmp(last, t->call)) {
       *t = (Track){.id = c.id, .since = now};
       strcpy(t->call, last);
     }
-    if (*last && !t->sent && now - t->since >= (uint64_t)rate * 5 / 2) {
+    if (copies >= cw_copies && !t->sent && now - t->since >= (uint64_t)rate * 5 / 2) {
       spot(last, c.frequency, c.snr, c.wpm);
       t->sent = 1;
     }

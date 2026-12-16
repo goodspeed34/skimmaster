@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"skimmaster/internal/router"
 	"skimmaster/internal/sinks"
 	"skimmaster/internal/worker"
 	"strconv"
@@ -29,14 +30,30 @@ func (p Spot) row() Row {
 	return Row{p.UTC.Format("15:04:05"), frequency(p.RF), p.Mode, p.Call, number(p.SNR), number(p.WPM), p.Decoder, p.Profile, str(p.Hits)}
 }
 
-// Search only the bounded display ring. A duplicate updates recency and
-// moves to the front without retaining a second key index.
+func (p Spot) cwRow(hits int) Row {
+	row := p.row()
+	row[1], row[8] = router.CWDisplayKHz(p.RF), str(hits)
+	return row
+}
+
+// Keep the export ring at measured RF and group only operator-facing CW rows.
 func (s *StateStore) addSpot(e worker.Event) Row {
 	p := Spot{e.Timestamp.UTC(), e.RF, e.Mode, e.Callsign, e.SNR, e.WPM, e.DecoderID, s.profile.Profile, 1}
 	if p.Mode == "" {
 		p.Mode = s.dec[e.DecoderID].mode
 	}
-	r := &s.spots
+	s.store(&s.spots, p)
+	if p.Mode == "CW" {
+		if !s.calls.Observe(p.RF, p.Call, p.UTC, p) {
+			// The periodic snapshot refreshes hits without prepending repeats.
+			return nil
+		}
+		return p.cwRow(1)
+	}
+	return s.store(&s.other, p).row()
+}
+
+func (s *StateStore) store(r *ring[Spot], p Spot) Spot {
 	if s.window > 0 {
 		for age := 0; age < len(r.data); age++ {
 			i := (r.next + len(r.data) - 1 - age) % len(r.data)
@@ -53,11 +70,11 @@ func (s *StateStore) addSpot(e worker.Event) Row {
 				i = (i + 1) % len(r.data)
 			}
 			r.data[i] = p
-			return p.row()
+			return p
 		}
 	}
 	r.push(p)
-	return p.row()
+	return p
 }
 func safeCSV(value string) string {
 	if v := strings.TrimSpace(value); len(v) > 0 && strings.ContainsAny(v[:1], "=+-@") {

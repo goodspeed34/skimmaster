@@ -1,8 +1,9 @@
-{{define "content"}}<section><h1>Workers</h1>
+{{define "content"}}<details class="panel" id="panel-workers" open><summary><h1>Workers</h1></summary>
 <form method="get" action="/workers" id="worker-filter">
 <label><input type="checkbox" name="hide_outside" value="1" {{if .HideOutside}}checked{{end}}> Hide out of range</label>
 <label><input type="checkbox" name="running" value="1" {{if .RunningOnly}}checked{{end}}> Running only</label>
 <button>Apply</button> <a href="/workers">Show all</a>
 <span id="worker-count">{{len .Workers}} of {{.WorkerTotal}} workers</span>
 </form>
-<div class="scroll"><table class="workers"><thead><tr><th>ID</th><th>Mode</th><th>Input</th><th>State</th><th>PID</th><th>Gen</th><th>Session</th><th>Queue</th><th>In</th><th>Written</th><th>Drops</th><th>Restarts</th><th>Timeouts</th><th>Last status</th><th>Last stderr</th><th>Drop %</th><th>Events</th><th>Bytes</th><th>Requested input</th><th>Coverage</th><th>Slots</th><th>Skipped</th><th>Audio gaps</th></tr></thead><tbody id="workers">{{if and .WorkerTotal (not .Workers)}}<tr class="empty"><td colspan="23">No workers match these filters</td></tr>{{else}}{{template "rows" .Workers}}{{end}}</tbody></table></div></section>{{end}}
+<div class="scroll"><table class="workers"><thead><tr><th>ID</th><th>Mode</th><th>Input</th><th>State</th><th>PID</th><th>Gen</th><th>Session</th><th>Queue</th><th>In</th><th>Written</th><th>Drops</th><th>Restarts</th><th>Timeouts</th><th>Last status</th><th>Last stderr</th><th>Drop %</th><th>Events</th><th>Bytes</th><th>Requested input</th><th>Coverage</th><th>Slots</th><th>Skipped</th><th>Audio gaps</th></tr></thead><tbody id="workers">{{if and .WorkerTotal (not .Workers)}}<tr class="empty"><td colspan="23">No workers match these filters</td></tr>{{else}}{{template "rows" .Workers}}{{end}}</tbody></table></div></details>
+{{end}}

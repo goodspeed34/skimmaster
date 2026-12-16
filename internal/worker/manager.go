@@ -118,10 +118,14 @@ func (m *Manager) publish(e Event) {
 
 // WriteEvents is the sole consumer. The producers never wait for output I/O.
 func (m *Manager) WriteEvents(out io.Writer) error {
-	enc := json.NewEncoder(out)
+	encoder := json.NewEncoder(out)
+	write := func(e Event) error { return encoder.Encode(e) }
+	if console, ok := out.(interface{ WriteEvent(Event) error }); ok {
+		write = console.WriteEvent
+	}
 	for e := range m.events {
 		if e.current() {
-			if err := enc.Encode(e); err != nil {
+			if err := write(e); err != nil {
 				return err
 			}
 		}

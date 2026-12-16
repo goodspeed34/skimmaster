@@ -23,11 +23,13 @@ func (d *Duration) UnmarshalText(b []byte) error {
 func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
 type Config struct {
+	CWCopies       int             `json:"cw_copies,omitempty"`
 	Schema         int             `json:"schema,omitempty"`
 	Directory      string          `json:"-"`
 	Receiver       *Receiver       `json:"receiver,omitempty"`
 	TimeReference  string          `json:"time_reference"`
 	Profiles       []Profile       `json:"profiles"`
+	SchedulePaused bool            `json:"schedule_paused,omitempty"`
 	Schedule       []schedule.Rule `json:"schedule"`
 	MinDwell       Duration        `json:"schedule_min_dwell"`
 	Cooldown       Duration        `json:"schedule_cooldown"`
